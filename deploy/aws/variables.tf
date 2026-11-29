@@ -10,9 +10,9 @@ variable "region" {
 }
 
 variable "image_tag" {
-  description = "Tag of the images pushed to the two ECR repositories."
+  description = "Tag of the images pushed to the two ECR repositories (tags are immutable: use a new tag per release)."
   type        = string
-  default     = "latest"
+  default     = "0.1.0"
 }
 
 variable "deploy_server" {

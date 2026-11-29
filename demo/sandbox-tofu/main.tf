@@ -21,6 +21,7 @@ resource "aws_ebs_volume" "unattached" {
   availability_zone = data.aws_availability_zones.az.names[0]
   size              = 20
   type              = "gp3"
+  encrypted         = true
   tags              = { Name = "infralens-demo-unattached", team = "demo", owner = "you", env = "dev" }
 }
 
@@ -28,6 +29,7 @@ resource "aws_ebs_volume" "untagged" {
   availability_zone = data.aws_availability_zones.az.names[0]
   size              = 10
   type              = "gp3"
+  encrypted         = true
 }
 
 resource "aws_eip" "unused" {
