@@ -98,7 +98,7 @@ class Engine:
             try:
                 prov = self.provider(name)
                 if "savings" in categories:
-                    findings += [f for f in prov.find_savings()
+                    findings += [f for f in prov.find_cost_savings()
                                  if f.est_monthly_cost_usd >= self.policy.savings.min_monthly_cost_usd]
                 incs: list[Finding] = []
                 if "incident" in categories:

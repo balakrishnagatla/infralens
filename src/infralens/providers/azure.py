@@ -57,7 +57,7 @@ class AzureProvider(Provider):
     def _f(self, region: str, **kw) -> Finding:
         return Finding(cloud="azure", account=self.subscription or "default", region=region or "global", **kw)
 
-    def find_savings(self) -> list[Finding]:
+    def find_cost_savings(self) -> list[Finding]:
         out: list[Finding] = []
         compute = self._client("compute")
         for d in compute.disks.list():

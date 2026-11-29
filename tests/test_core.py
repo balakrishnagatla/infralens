@@ -69,15 +69,15 @@ def test_lifecycle_new_open_resolved_and_savings():
     assert r2.new_ids == [] and r2.resolved_ids == []
     # simulate someone deleting the unattached volume
     prov = e.provider("mock")
-    orig = prov.find_savings
-    prov.find_savings = lambda: [f for f in orig() if not f.resource_id.startswith("vol-")]
-    prov.list_resources = prov.find_savings
+    orig = prov.find_cost_savings
+    prov.find_cost_savings = lambda: [f for f in orig() if not f.resource_id.startswith("vol-")]
+    prov.list_resources = prov.find_cost_savings
     r3 = e.scan()
     assert len(r3.resolved_ids) == 1
     s = store.savings()
     assert s["realised_monthly_savings_usd"] == 50.0 and s["captured_savings_findings"] == 1
     # and it comes back -> flagged as new again (regression)
-    prov.find_savings = orig
+    prov.find_cost_savings = orig
     prov.list_resources = orig
     r4 = e.scan()
     assert len(r4.new_ids) == 1
@@ -99,7 +99,7 @@ def test_finding_id_is_stable():
 
 def test_broken_provider_does_not_break_scan():
     class Boom:
-        def find_savings(self):
+        def find_cost_savings(self):
             raise RuntimeError("no creds")
 
     e = Engine(Policy(providers=["mock", "boom"]), store=Store())

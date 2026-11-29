@@ -24,7 +24,7 @@ async def main(url: str, token: str) -> None:
 
         scan = payload(await c.call_tool("scan", {}))
         s = scan["summary"]
-        print(f"DISCOVERIES {s['discoveries']}:  savings available=${s['monthly_savings_usd']}/mo "
+        print(f"DISCOVERIES {s['discoveries']}:  cost savings available=${s['monthly_savings_usd']}/mo "
               f"(${s['annual_savings_usd']}/yr)  reliability alerts={s['reliability_alerts']}  "
               f"ownership gaps={s['ownership_gaps']}  new={s['new_since_last_scan']}")
         for f in scan["incidents"]:
@@ -32,7 +32,7 @@ async def main(url: str, token: str) -> None:
             for m in f["evidence"].get("top_messages", [])[:2]:
                 print(f"     log: {m}")
         for f in scan["savings"]:
-            print(f"  SAVINGS OPPORTUNITY ${f['est_monthly_cost_usd']:>7.2f}/mo  {f['title']}  "
+            print(f"  COST SAVINGS OPPORTUNITY ${f['est_monthly_cost_usd']:>7.2f}/mo  {f['title']}  "
                   f"(owner: {f.get('owner') or 'owner needed'})")
 
         logs = payload(await c.call_tool("search_logs", {"query": "pool exhausted", "source": "/ecs/payment-api"}))

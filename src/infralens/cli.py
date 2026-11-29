@@ -21,7 +21,8 @@ def _engine(args) -> Engine:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser("infralens", description="Find cloud savings and catch incidents early, "
+    p = argparse.ArgumentParser("infralens", description="Discover cloud cost savings and catch "
+                                                          "reliability issues early, "
                                                           "across any cloud, through any AI.")
     p.add_argument("--version", action="version", version=f"infralens {__version__}")
     p.add_argument("--policy", default=os.environ.get("INFRALENS_POLICY"), help="path to infralens.yaml")
@@ -45,7 +46,7 @@ def main(argv: list[str] | None = None) -> int:
     v.add_argument("--host", default="0.0.0.0")
     v.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8080)))
 
-    sub.add_parser("savings", help="show realised savings and open savings")
+    sub.add_parser("savings", help="show cost savings captured and still available")
     f = sub.add_parser("findings", help="list tracked findings")
     f.add_argument("--status")
     f.add_argument("--category", choices=["savings", "incident", "ownership"])

@@ -18,7 +18,7 @@ from .safety import mask, write_audit
 
 SYSTEM = ("You are an SRE + FinOps assistant. You receive a JSON cloud scan. Write a triage summary in "
           "<=150 words, positive and action-oriented: 1) reliability alerts that need attention now and their "
-          "likely cause, 2) the biggest savings opportunities with owner, 3) one-line overall verdict. "
+          "likely cause, 2) the biggest cost savings opportunities with owner, 3) one-line overall verdict. "
           "Only use facts in the JSON. Never claim anything was fixed.")
 
 
@@ -73,7 +73,7 @@ def run_daily(engine: Engine, model: str | None = None, out: str | None = None,
         with open(out, "w") as fh:
             fh.write(md)
     if github_repo and os.environ.get("GITHUB_TOKEN"):
-        title = (f"infralens discoveries: ${r.monthly_savings_usd:,.0f}/mo savings available, "
+        title = (f"infralens discoveries: ${r.monthly_savings_usd:,.0f}/mo cost savings available, "
                  f"{len(r.incidents)} reliability alerts "
                  f"({r.started_at:%Y-%m-%d})")
         publish_github_issue(github_repo, title, md, os.environ["GITHUB_TOKEN"])

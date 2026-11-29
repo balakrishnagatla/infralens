@@ -14,7 +14,7 @@ SUB = "/subscriptions/0000/resourceGroups/rg-app/providers"
 class Compute:
     def __init__(self):
         self.disks = NS(list=lambda: [
-            NS(id=f"{SUB}/Microsoft.Compute/disks/orphan-1", name="orphan-1", location="eastus",
+            NS(id=f"{SUB}/Microsoft.Compute/disks/unattached-1", name="unattached-1", location="eastus",
                disk_state="Unattached", disk_size_gb=256, sku=NS(name="Premium_LRS"),
                tags={"team": "web", "owner": "jo", "env": "prod"}),
             NS(id=f"{SUB}/Microsoft.Compute/disks/os-disk", name="os-disk", location="eastus",
@@ -66,7 +66,7 @@ def test_azure_savings():
     e, _ = make()
     r = e.scan(categories=("savings",))
     checks = {f.check: f for f in r.savings}
-    assert checks["unattached_volume"].resource_id.endswith("orphan-1")
+    assert checks["unattached_volume"].resource_id.endswith("unattached-1")
     assert checks["unattached_volume"].est_monthly_cost_usd == round(256 * 0.135, 2)
     assert checks["stopped_not_deallocated"].resource_id.endswith("vm-stopped")
     assert checks["unassociated_ip"].resource_id.endswith("pip-free")

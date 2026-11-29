@@ -94,7 +94,7 @@ resource "aws_secretsmanager_secret_version" "agent" {
 # ---------------------------------------------------------------- read-only scanning permissions
 resource "aws_iam_policy" "readonly" {
   name_prefix = "${local.name}-readonly-"
-  description = "infralens: read-only access for savings and incident detection"
+  description = "infralens: read-only access for cost savings and reliability insights"
   policy      = file("${path.module}/iam_policy.json")
   tags        = local.tags
 }

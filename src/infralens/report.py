@@ -19,7 +19,7 @@ def render_markdown(r: ScanResult, savings: dict | None = None, ai_summary: str 
         "",
         f"**Clouds scanned:** {', '.join(r.providers)} · "
         f"**Discoveries:** {len(r.findings)} · "
-        f"**Savings available:** ${r.monthly_savings_usd:,.2f}/mo (${r.monthly_savings_usd * 12:,.0f}/yr) "
+        f"**Cost savings available:** ${r.monthly_savings_usd:,.2f}/mo (${r.monthly_savings_usd * 12:,.0f}/yr) "
         f"across {len(r.savings)} resources · **Reliability alerts:** {len(r.incidents)} · "
         f"**Ownership gaps:** {len(r.ownership)} · "
         f"**New today:** {len(new)} · **Resolved since last scan:** {len(r.resolved_ids)}"
@@ -46,14 +46,14 @@ def render_markdown(r: ScanResult, savings: dict | None = None, ai_summary: str 
             lines.append(f"- id: `{f.id}`")
             lines.append("")
     if r.savings:
-        lines += ["## 💰 Savings opportunities: money you can get back", "",
+        lines += ["## 💰 Cost savings opportunities: money you can get back", "",
                   "| | Resource | What we discovered | $/mo | Owner | Suggested action |", "|---|---|---|---:|---|---|"]
         for f in r.savings:
             tag = " 🆕" if f.id in new else ""
             fix = f.recommendation.replace("|", "\\|")
             lines.append(f"| {ICON[f.severity]}{tag} | `{f.resource_id}` ({f.cloud}/{f.region}) | {f.title} | "
                          f"{f.est_monthly_cost_usd:,.2f} | {_who(f)} | {fix} |")
-        lines.append(f"| | | **Total savings available** | **{r.monthly_savings_usd:,.2f}** | | |")
+        lines.append(f"| | | **Total cost savings available** | **{r.monthly_savings_usd:,.2f}** | | |")
         lines.append("")
     if r.ownership:
         lines += [f"## 🏷️ Ownership gaps: {len(r.ownership)} resources waiting for an owner", ""]
@@ -64,10 +64,10 @@ def render_markdown(r: ScanResult, savings: dict | None = None, ai_summary: str 
         lines.append("")
     if savings:
         lines += ["## 🏆 Impact so far", "",
-                  f"- Savings captured: **${savings['realised_monthly_savings_usd']:,.2f}/mo** "
+                  f"- Cost savings captured: **${savings['realised_monthly_savings_usd']:,.2f}/mo** "
                   f"(${savings['realised_annual_savings_usd']:,.0f}/yr) from "
                   f"{savings['captured_savings_findings']} resolved resources",
-                  f"- Savings still available: ${savings['open_monthly_savings_usd']:,.2f}/mo",
+                  f"- Cost savings still available: ${savings['open_monthly_savings_usd']:,.2f}/mo",
                   f"- Reliability alerts raised early: {savings['incidents_detected_total']} · "
                   f"Scans run: {savings['scans_run']}",
                   ""]

@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, computed_field
 
 
 class Category(str, Enum):
-    SAVINGS = "savings"          # savings opportunity: idle/unused spend you can reclaim
+    SAVINGS = "savings"          # cost savings opportunity: idle/unused spend you can reclaim
     INCIDENT = "incident"    # reliability alert: broken now, or about to be
     OWNERSHIP = "ownership"      # ownership gap: resource needs owner/team/env tags
 
@@ -51,7 +51,7 @@ class Finding(BaseModel):
     resource_id: str
     title: str
     severity: Severity = Severity.MEDIUM
-    est_monthly_cost_usd: float = 0.0            # savings opportunities: what you get back per month
+    est_monthly_cost_usd: float = 0.0            # cost savings opportunities: what you get back per month
     evidence: dict[str, Any] = Field(default_factory=dict)
     recommendation: str = ""                     # suggested fix; infralens never applies it
     owner: str | None = None

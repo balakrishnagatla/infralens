@@ -74,7 +74,7 @@ class AWSProvider(Provider):
         return round(avg, 2), round(mx, 2)
 
     # -- savings ---------------------------------------------------------------
-    def find_savings(self) -> list[Finding]:
+    def find_cost_savings(self) -> list[Finding]:
         out: list[Finding] = []
         for region in self.regions:
             out += self._unattached_volumes(region)

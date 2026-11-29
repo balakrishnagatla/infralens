@@ -38,7 +38,7 @@ def seed(session):
     img = ec2.describe_images()["Images"][0]["ImageId"]
     idle = ec2.run_instances(ImageId=img, MinCount=1, MaxCount=1, InstanceType="m5.xlarge",
                              TagSpecifications=[{"ResourceType": "instance", "Tags": [
-                                 {"Key": "Name", "Value": "forgotten-box"}, {"Key": "team", "Value": "ml"}]}]
+                                 {"Key": "Name", "Value": "idle-box"}, {"Key": "team", "Value": "ml"}]}]
                              )["Instances"][0]["InstanceId"]
     busy = ec2.run_instances(ImageId=img, MinCount=1, MaxCount=1, InstanceType="t3.large",
                              TagSpecifications=[{"ResourceType": "instance", "Tags": [

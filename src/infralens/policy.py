@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 class SavingsPolicy(BaseModel):
     idle_cpu_percent: float = 5.0          # below this average CPU = idle
     idle_lookback_days: int = 7
-    stopped_instance_days: int = 14        # stopped longer than this = forgotten
+    stopped_instance_days: int = 14        # stopped longer than this = cost savings opportunity
     snapshot_max_age_days: int = 90
     min_monthly_cost_usd: float = 1.0      # ignore findings cheaper than this
 

@@ -9,11 +9,11 @@ error spike, sample log lines (secrets masked) and the deploy that happened 6 mi
 
 ## 2. The Monday-morning discoveries report
 Watch mode runs before anyone wakes up and opens one GitHub Issue: *"3 new, 2 fixed since yesterday; $533/mo
-of savings available; payment-api error spike after deploy :149."* Because findings are deduplicated and tracked, the
+of cost savings available; payment-api error spike after deploy :149."* Because findings are deduplicated and tracked, the
 report shows only what changed, so people keep reading it.
 
 ## 3. FinOps without a FinOps team
-*"Where can we save money? Group it by team."* `find_savings` returns totals by team from tags, each with
+*"Where can we save money? Group it by team."* `find_cost_savings` returns totals by team from tags, each with
 a ready-to-run action. Resources without an owner show up as ownership gaps, so they get claimed.
 
 ## 4. Early warning before it's an incident
@@ -26,5 +26,5 @@ They all use the same MCP server, the same read-only IAM role and the same audit
 means adding a plugin, not a new tool.
 
 ## 6. Proving the platform's value
-`savings_report` turns the work into a number leadership understands: realised monthly and annual savings
-from savings opportunities that were actually resolved, plus reliability alerts raised early.
+`savings_report` turns the work into a number leadership understands: monthly and annual cost savings captured
+from cost savings opportunities that were actually resolved, plus reliability alerts raised early.

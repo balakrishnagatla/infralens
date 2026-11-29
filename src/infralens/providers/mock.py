@@ -1,7 +1,7 @@
 """Mock provider: a realistic, credential-free environment for demos, tests and CI.
 
 Scenario: "Acme Shop" on a Monday morning.
-  * Some forgotten resources are quietly burning money.
+  * Several idle resources are ready to be reclaimed (cost savings opportunities).
   * payment-api started throwing DB connection errors right after a deploy.
   * A database disk is trending towards full.
 """
@@ -30,7 +30,7 @@ class MockProvider(Provider):
         kw.setdefault("region", self.region)
         return Finding(**kw)
 
-    def find_savings(self) -> list[Finding]:
+    def find_cost_savings(self) -> list[Finding]:
         return [
             self._f(category=Category.SAVINGS, check="unattached_volume", resource_type="block_volume",
                     resource_id="vol-0a1b2c3d4e5f60001", severity=Severity.MEDIUM,
@@ -123,7 +123,7 @@ class MockProvider(Provider):
         return [c for c in changes if c.at >= since]
 
     def list_resources(self) -> list[Finding]:
-        return self.find_savings()
+        return self.find_cost_savings()
 
     def search_logs(self, query: str, minutes: int = 60, source: str | None = None) -> list[dict]:
         lines = [

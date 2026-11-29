@@ -23,11 +23,11 @@ from .providers import available
 from .safety import audited, mask
 
 INSTRUCTIONS = """infralens gives you READ-ONLY visibility into the user's cloud accounts (AWS, Azure, ...).
-Use it to (1) discover savings opportunities: idle, unused, orphaned resources you can reclaim, and
+Use it to (1) discover cost savings opportunities: idle and unused resources you can reclaim, and
 (2) raise reliability alerts early: firing alarms, log error spikes, capacity risks, and what changed
 right before them.
 Typical flow: run `scan` first for the full picture; for an incident, call `what_changed` and
-`search_logs` to dig in. Use positive, action-oriented language ("savings available",
+`search_logs` to dig in. Use positive, action-oriented language ("cost savings available",
 "reliability alert", "ownership gap"). Always quote estimated $/month, name the owner/team, and give the
 suggested fix as a command for a HUMAN to run. infralens never changes infrastructure, so do not claim you fixed
 anything. Costs are list-price estimates."""
@@ -58,8 +58,9 @@ mcp = MCPServer("infralens", instructions=INSTRUCTIONS, version=__version__)
 @mcp.tool(annotations=RO)
 @audited("scan")
 def scan(providers: list[str] | None = None) -> dict:
-    """Full discovery scan across the configured clouds: reliability alerts, savings opportunities and ownership gaps.
-    Returns totals, what is new or fixed since the last scan, and every finding with evidence and a fix."""
+    """Full discovery scan across the configured clouds: reliability alerts, cost savings opportunities
+    and ownership gaps. Returns totals, what is new or resolved since the last scan, and every discovery
+    with evidence and a suggested action."""
     r = engine().scan(providers=providers)
     return mask({
         "clouds": r.providers,
@@ -77,9 +78,9 @@ def scan(providers: list[str] | None = None) -> dict:
 
 
 @mcp.tool(annotations=RO)
-@audited("find_savings")
-def find_savings(min_monthly_usd: float = 0.0, providers: list[str] | None = None) -> dict:
-    """Savings opportunities: idle, unused and orphaned resources you can reclaim (unattached disks,
+@audited("find_cost_savings")
+def find_cost_savings(min_monthly_usd: float = 0.0, providers: list[str] | None = None) -> dict:
+    """Cost savings opportunities: idle and unused resources you can reclaim (unattached disks,
     idle VMs/DBs, unused IPs, old snapshots), sorted by estimated monthly savings, totals by team."""
     r = engine().scan(categories=("savings",), providers=providers)
     items = [f for f in r.savings if f.est_monthly_cost_usd >= min_monthly_usd]
@@ -152,7 +153,7 @@ def suppress_finding(finding_id: str, reason: str) -> dict:
 @mcp.tool(annotations=RO)
 @audited("savings_report")
 def savings_report() -> dict:
-    """Proof of value: realised savings from fixed savings, savings still open, incidents detected."""
+    """Proof of value: cost savings captured, cost savings still available, reliability alerts raised."""
     return engine().store.savings()
 
 
@@ -171,9 +172,10 @@ def policy_resource() -> str:
 
 @mcp.prompt()
 def morning_check() -> str:
-    """Daily cloud health check."""
+    """Daily discoveries check."""
     return ("Run an infralens scan. Start with reliability alerts (most severe first) and their likely cause, "
-            "then the top 5 savings opportunities with owner and suggested action, then total savings available. "
+            "then the top 5 cost savings opportunities with owner and suggested action, "
+            "then total cost savings available. "
             "Keep it under 250 words.")
 
 

@@ -1,6 +1,6 @@
-# infralens daily discoveries: 2026-11-29 15:58 UTC
+# infralens daily discoveries: 2026-11-29 16:02 UTC
 
-**Clouds scanned:** mock · **Discoveries:** 10 · **Savings available:** $533.00/mo ($6,396/yr) across 5 resources · **Reliability alerts:** 3 · **Ownership gaps:** 2 · **New today:** 10 · **Resolved since last scan:** 0
+**Clouds scanned:** mock · **Discoveries:** 10 · **Cost savings available:** $533.00/mo ($6,396/yr) across 5 resources · **Reliability alerts:** 3 · **Ownership gaps:** 2 · **New today:** 10 · **Resolved since last scan:** 0
 
 ## 🛡️ Reliability alerts: catch it before customers do
 
@@ -26,7 +26,7 @@
 - **Suggested next step:** Enable storage autoscaling or increase allocated storage before Friday.
 - id: `fnd_12eeca28f99a`
 
-## 💰 Savings opportunities: money you can get back
+## 💰 Cost savings opportunities: money you can get back
 
 | | Resource | What we discovered | $/mo | Owner | Suggested action |
 |---|---|---|---:|---|---|
@@ -35,7 +35,7 @@
 | 🟡 🆕 | `vol-0a1b2c3d4e5f60001` (mock/us-east-1) | 500 GiB gp2 volume unattached for 63 days | 50.00 | data / priya | Snapshot if needed, then delete: aws ec2 delete-volume --volume-id vol-0a1b2c3d4e5f60001 |
 | ⚪ 🆕 | `snap-0aa11bb22cc330005` (mock/us-east-1) | 1 TiB snapshot is 412 days old | 51.20 | platform / alex | Confirm retention requirement; archive to snapshot archive tier or delete. |
 | ⚪ 🆕 | `eipalloc-0123456789abc0004` (mock/us-east-1) | Elastic IP 3.91.24.17 not attached to anything | 3.65 | _owner needed_ | Release: aws ec2 release-address --allocation-id eipalloc-0123456789abc0004 |
-| | | **Total savings available** | **533.00** | | |
+| | | **Total cost savings available** | **533.00** | | |
 
 ## 🏷️ Ownership gaps: 2 resources waiting for an owner
 
@@ -44,8 +44,8 @@
 
 ## 🏆 Impact so far
 
-- Savings captured: **$0.00/mo** ($0/yr) from 0 resolved resources
-- Savings still available: $533.00/mo
+- Cost savings captured: **$0.00/mo** ($0/yr) from 0 resolved resources
+- Cost savings still available: $533.00/mo
 - Reliability alerts raised early: 3 · Scans run: 1
 
 ---

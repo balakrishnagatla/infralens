@@ -1,3 +1,3 @@
-"""infralens: find cloud savings and catch incidents early, across any cloud, through any AI."""
+"""infralens: discover cloud cost savings and catch reliability issues early, across any cloud, through any AI."""
 
 __version__ = "0.1.0"

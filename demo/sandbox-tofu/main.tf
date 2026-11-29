@@ -1,4 +1,4 @@
-# Creates a few idle, unused resources (savings opportunities) in a SANDBOX AWS account so infralens has real
+# Creates a few idle, unused resources (cost savings opportunities) in a SANDBOX AWS account so infralens has real
 # things to find. Costs roughly $0.50/day while it exists. Destroy with `tofu destroy` afterwards.
 terraform {
   required_providers {
@@ -17,11 +17,11 @@ variable "region" {
 
 data "aws_availability_zones" "az" {}
 
-resource "aws_ebs_volume" "orphan" {
+resource "aws_ebs_volume" "unattached" {
   availability_zone = data.aws_availability_zones.az.names[0]
   size              = 20
   type              = "gp3"
-  tags              = { Name = "infralens-demo-orphan", team = "demo", owner = "you", env = "dev" }
+  tags              = { Name = "infralens-demo-unattached", team = "demo", owner = "you", env = "dev" }
 }
 
 resource "aws_ebs_volume" "untagged" {
