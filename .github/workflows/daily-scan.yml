@@ -17,18 +17,18 @@ jobs:
     if: vars.INFRALENS_AWS_ROLE_ARN != ''
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: pip install ".[aws,ai]"
       - name: Restore discovery history (lifecycle + cost savings tracking)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .infralens-state
           key: infralens-state-${{ github.run_id }}
           restore-keys: infralens-state-
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ vars.INFRALENS_AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
@@ -43,7 +43,7 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: infralens daily --github-repo "${{ github.repository }}" --out report.md
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: infralens-report
           path: report.md
