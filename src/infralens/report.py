@@ -12,6 +12,12 @@ def _who(f) -> str:
     return who or "_owner needed_"
 
 
+def _when(minutes_before: float) -> str:
+    if minutes_before < 0:
+        return f"{abs(minutes_before)} min after it started"
+    return f"{minutes_before} min before it started"
+
+
 def render_markdown(r: ScanResult, savings: dict | None = None, ai_summary: str | None = None) -> str:
     new = set(r.new_ids)
     lines = [
@@ -40,7 +46,7 @@ def render_markdown(r: ScanResult, savings: dict | None = None, ai_summary: str 
             for s in f.evidence.get("suspected_changes", [])[:2]:
                 mark = " ⬅ same service" if s.get("matches_service") else ""
                 lines.append(f"- **Likely cause:** `{s['action']}` on `{s['resource']}` by `{s['actor']}`, "
-                             f"{s['minutes_before_incident']} min before it started{mark}")
+                             f"{_when(s['minutes_before_incident'])}{mark}")
             if f.recommendation:
                 lines.append(f"- **Suggested next step:** {f.recommendation}")
             lines.append(f"- id: `{f.id}`")

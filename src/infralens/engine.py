@@ -70,7 +70,8 @@ class Engine:
                 if t0 - window <= at <= t0 + timedelta(minutes=5):
                     score = 2 if service and service in (c.resource + c.action).lower() else 1
                     suspects.append((score, at, c))
-            suspects.sort(key=lambda s: (-s[0], -(s[1].timestamp())))
+            # same service first, then changes made before the alert started, then the closest in time
+            suspects.sort(key=lambda s: (-s[0], s[1] > t0, abs((t0 - s[1]).total_seconds())))
             if inc.check == "capacity_forecast":
                 suspects = []  # slow trends aren't caused by a single recent change
             elif any(s[0] == 2 for s in suspects):
