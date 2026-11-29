@@ -15,8 +15,8 @@ jobs:
       matrix:
         python: ["3.11", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       - run: pip install -e ".[aws,dev]"
@@ -26,8 +26,8 @@ jobs:
   security:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: pip install -e ".[aws,ai]" bandit pip-audit
@@ -49,8 +49,8 @@ jobs:
       matrix:
         dir: [deploy/aws, demo/sandbox-tofu]
     steps:
-      - uses: actions/checkout@v4
-      - uses: opentofu/setup-opentofu@v1
+      - uses: actions/checkout@v7
+      - uses: opentofu/setup-opentofu@v2
       - run: tofu fmt -check -recursive
         working-directory: ${{ matrix.dir }}
       - run: tofu init -backend=false -input=false && tofu validate
@@ -59,10 +59,10 @@ jobs:
   docker-e2e:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build and start the zero-cloud demo (simulated AWS -> seed -> MCP server)
         run: docker compose up -d --build --wait infralens
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: pip install "mcp>=2" anyio
