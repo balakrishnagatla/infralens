@@ -132,3 +132,23 @@ def test_audit_log_written():
     f(x=2)
     lines = Path(os.environ["INFRALENS_AUDIT_LOG"]).read_text().splitlines()
     assert json.loads(lines[-1])["tool"] == "t"
+
+
+def test_correlation_prefers_changes_before_the_alert_and_words_after_correctly():
+    from datetime import timedelta
+
+    from infralens.models import Change
+    from infralens.report import _when
+
+    e = engine()
+    inc = Finding(cloud="aws", category=Category.INCIDENT, check="log_error_spike", resource_type="log_group",
+                  resource_id="/demo/payment-api", title="spike", tags={"service": "payment-api"})
+    t0 = inc.detected_at
+    inc.evidence["started_at"] = t0.isoformat()
+    after = Change(cloud="aws", at=t0 + timedelta(minutes=1), actor="a", action="CreateLogStream",
+                   resource="/demo/payment-api")
+    before = Change(cloud="aws", at=t0 - timedelta(minutes=8), actor="a", action="CreateLogGroup",
+                    resource="/demo/payment-api")
+    e._correlate([inc], [after, before])
+    assert [s["action"] for s in inc.evidence["suspected_changes"]] == ["CreateLogGroup", "CreateLogStream"]
+    assert _when(-1.0) == "1.0 min after it started" and _when(8.0) == "8.0 min before it started"
