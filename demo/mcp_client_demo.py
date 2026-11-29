@@ -7,7 +7,7 @@ import json
 import sys
 
 import anyio
-import httpx
+import httpx2 as httpx  # the HTTP client the MCP SDK itself uses
 from mcp.client.client import Client
 from mcp.client.streamable_http import streamable_http_client
 

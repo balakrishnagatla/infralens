@@ -45,7 +45,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install "mcp>=2" httpx anyio
+      - run: pip install "mcp>=2" anyio
       - name: Call the MCP server like an AI client would
         run: python demo/mcp_client_demo.py http://localhost:8080/mcp change-me-local-demo
       - if: always()
