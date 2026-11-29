@@ -73,8 +73,8 @@ class AWSProvider(Provider):
         mx = max(p["Maximum"] for p in points)
         return round(avg, 2), round(mx, 2)
 
-    # -- waste ---------------------------------------------------------------
-    def find_waste(self) -> list[Finding]:
+    # -- savings ---------------------------------------------------------------
+    def find_cost_savings(self) -> list[Finding]:
         out: list[Finding] = []
         for region in self.regions:
             out += self._unattached_volumes(region)
@@ -93,7 +93,7 @@ class AWSProvider(Provider):
                 cost = aws_ebs_monthly(v["Size"], v.get("VolumeType", "gp3"))
                 age = round(_age_days(v.get("CreateTime"), self.now))
                 out.append(self._f(
-                    region, category=Category.WASTE, check="unattached_volume", resource_type="ebs_volume",
+                    region, category=Category.SAVINGS, check="unattached_volume", resource_type="ebs_volume",
                     resource_id=v["VolumeId"],
                     title=f"{v['Size']} GiB {v.get('VolumeType', '')} volume is not attached to any instance",
                     severity=Severity.MEDIUM if cost >= 20 else Severity.LOW,
@@ -112,7 +112,7 @@ class AWSProvider(Provider):
                 continue
             alloc = a.get("AllocationId", a.get("PublicIp"))
             out.append(self._f(
-                region, category=Category.WASTE, check="unassociated_ip", resource_type="elastic_ip",
+                region, category=Category.SAVINGS, check="unassociated_ip", resource_type="elastic_ip",
                 resource_id=alloc, title=f"Elastic IP {a.get('PublicIp')} is not associated",
                 severity=Severity.LOW, est_monthly_cost_usd=round(AWS["eip_hour"] * HOURS_PER_MONTH, 2),
                 evidence={"public_ip": a.get("PublicIp")},
@@ -122,7 +122,7 @@ class AWSProvider(Provider):
 
     def _old_snapshots(self, region: str) -> list[Finding]:
         ec2 = self._client("ec2", region)
-        max_age = self.policy.waste.snapshot_max_age_days
+        max_age = self.policy.savings.snapshot_max_age_days
         out = []
         for page in ec2.get_paginator("describe_snapshots").paginate(OwnerIds=["self"]):
             for s in page["Snapshots"]:
@@ -130,7 +130,7 @@ class AWSProvider(Provider):
                 if age < max_age:
                     continue
                 out.append(self._f(
-                    region, category=Category.WASTE, check="old_snapshot", resource_type="ebs_snapshot",
+                    region, category=Category.SAVINGS, check="old_snapshot", resource_type="ebs_snapshot",
                     resource_id=s["SnapshotId"],
                     title=f"{s['VolumeSize']} GiB snapshot is {int(age)} days old (retention policy: {max_age} days)",
                     severity=Severity.LOW,
@@ -145,7 +145,7 @@ class AWSProvider(Provider):
     def _instances(self, region: str) -> list[Finding]:
         ec2 = self._client("ec2", region)
         cw = self._client("cloudwatch", region)
-        wp = self.policy.waste
+        wp = self.policy.savings
         out = []
         for page in ec2.get_paginator("describe_instances").paginate():
             for r in page["Reservations"]:
@@ -161,7 +161,7 @@ class AWSProvider(Provider):
                             continue
                         cost = aws_ec2_monthly(itype)
                         out.append(self._f(
-                            region, category=Category.WASTE, check="idle_instance", resource_type="ec2_instance",
+                            region, category=Category.SAVINGS, check="idle_instance", resource_type="ec2_instance",
                             resource_id=iid,
                             title=f"{itype} averaging {avg}% CPU over {wp.idle_lookback_days} days",
                             severity=Severity.HIGH if cost >= 100 else Severity.MEDIUM,
@@ -182,7 +182,7 @@ class AWSProvider(Provider):
                             for v in ec2.describe_volumes(VolumeIds=vol_ids)["Volumes"]:
                                 cost += aws_ebs_monthly(v["Size"], v.get("VolumeType", "gp3"))
                         out.append(self._f(
-                            region, category=Category.WASTE, check="stopped_instance",
+                            region, category=Category.SAVINGS, check="stopped_instance",
                             resource_type="ec2_instance", resource_id=iid,
                             title=f"{itype} stopped for {int(stopped_days)}+ days; its disks still bill",
                             severity=Severity.LOW, est_monthly_cost_usd=round(cost, 2),
@@ -195,7 +195,7 @@ class AWSProvider(Provider):
     def _idle_rds(self, region: str) -> list[Finding]:
         rds = self._client("rds", region)
         cw = self._client("cloudwatch", region)
-        days = self.policy.waste.idle_lookback_days
+        days = self.policy.savings.idle_lookback_days
         out = []
         try:
             dbs = rds.describe_db_instances().get("DBInstances", [])
@@ -212,7 +212,7 @@ class AWSProvider(Provider):
             cls, storage = db.get("DBInstanceClass", ""), db.get("AllocatedStorage", 0)
             tags = _tags(db.get("TagList"))
             out.append(self._f(
-                region, category=Category.WASTE, check="idle_database", resource_type="rds_instance",
+                region, category=Category.SAVINGS, check="idle_database", resource_type="rds_instance",
                 resource_id=dbid, title=f"RDS {cls} had 0 connections for {days} days",
                 severity=Severity.HIGH, est_monthly_cost_usd=aws_rds_monthly(cls, storage),
                 evidence={"instance_class": cls, "max_connections": mx, "storage_gb": storage},
@@ -221,7 +221,7 @@ class AWSProvider(Provider):
                 tags=tags))
         return out
 
-    # -- hygiene -------------------------------------------------------------
+    # -- ownership -------------------------------------------------------------
     def list_resources(self) -> list[Finding]:
         out = []
         for region in self.regions:
@@ -231,12 +231,12 @@ class AWSProvider(Provider):
                     for i in r["Instances"]:
                         if i.get("State", {}).get("Name") == "terminated":
                             continue
-                        out.append(self._f(region, category=Category.HYGIENE, check="resource",
+                        out.append(self._f(region, category=Category.OWNERSHIP, check="resource",
                                            resource_type="ec2_instance", resource_id=i["InstanceId"],
                                            title="", tags=_tags(i.get("Tags"))))
             for page in ec2.get_paginator("describe_volumes").paginate():
                 for v in page["Volumes"]:
-                    out.append(self._f(region, category=Category.HYGIENE, check="resource",
+                    out.append(self._f(region, category=Category.OWNERSHIP, check="resource",
                                        resource_type="ebs_volume", resource_id=v["VolumeId"], title="",
                                        tags=_tags(v.get("Tags"))))
         return out

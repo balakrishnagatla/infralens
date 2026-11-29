@@ -21,7 +21,8 @@ def _engine(args) -> Engine:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser("infralens", description="Find cloud waste and catch incidents early, "
+    p = argparse.ArgumentParser("infralens", description="Discover cloud cost savings and catch "
+                                                          "reliability issues early, "
                                                           "across any cloud, through any AI.")
     p.add_argument("--version", action="version", version=f"infralens {__version__}")
     p.add_argument("--policy", default=os.environ.get("INFRALENS_POLICY"), help="path to infralens.yaml")
@@ -30,7 +31,7 @@ def main(argv: list[str] | None = None) -> int:
 
     s = sub.add_parser("scan", help="run a scan and print a report")
     s.add_argument("--json", action="store_true", help="print JSON instead of Markdown")
-    s.add_argument("--fail-on", choices=["incident", "waste", "any"], help="exit 1 if findings exist (for CI)")
+    s.add_argument("--fail-on", choices=["incident", "savings", "any"], help="exit 1 if findings exist (for CI)")
 
     d = sub.add_parser("daily", help="watch mode: scan + optional AI summary + publish")
     d.add_argument("--model", default=os.environ.get("INFRALENS_MODEL"),
@@ -45,10 +46,10 @@ def main(argv: list[str] | None = None) -> int:
     v.add_argument("--host", default="0.0.0.0")
     v.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8080)))
 
-    sub.add_parser("savings", help="show realised savings and open waste")
+    sub.add_parser("savings", help="show cost savings captured and still available")
     f = sub.add_parser("findings", help="list tracked findings")
     f.add_argument("--status")
-    f.add_argument("--category", choices=["waste", "incident", "hygiene"])
+    f.add_argument("--category", choices=["savings", "incident", "ownership"])
 
     args = p.parse_args(argv)
 
@@ -68,7 +69,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(render_markdown(r, savings=eng.store.savings()))
         if args.fail_on:
-            hit = {"incident": r.incidents, "waste": r.waste, "any": r.findings}[args.fail_on]
+            hit = {"incident": r.incidents, "savings": r.savings, "any": r.findings}[args.fail_on]
             return 1 if hit else 0
         return 0
     if args.cmd == "daily":

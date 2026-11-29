@@ -1,5 +1,5 @@
-"""Seed a simulated (moto/LocalStack) or real *sandbox* AWS account with a realistic mess:
-forgotten resources burning money + a payment-api incident right after a deploy.
+"""Seed a simulated (moto/LocalStack) or real *sandbox* AWS account with realistic discoveries:
+idle resources (cost savings opportunities) + a payment-api reliability alert right after a deploy.
 
     AWS_ENDPOINT_URL=http://localhost:5000 python demo/seed_aws.py
 

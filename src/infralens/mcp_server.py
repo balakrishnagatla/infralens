@@ -23,11 +23,13 @@ from .providers import available
 from .safety import audited, mask
 
 INSTRUCTIONS = """infralens gives you READ-ONLY visibility into the user's cloud accounts (AWS, Azure, ...).
-Use it to (1) find wasted money: idle, unused, orphaned resources, and (2) catch and diagnose incidents
-early: firing alarms, log error spikes, capacity risks, and what changed right before them.
+Use it to (1) discover cost savings opportunities: idle and unused resources you can reclaim, and
+(2) raise reliability alerts early: firing alarms, log error spikes, capacity risks, and what changed
+right before them.
 Typical flow: run `scan` first for the full picture; for an incident, call `what_changed` and
-`search_logs` to dig in. Always quote estimated $/month, name the owner/team, and give the suggested
-fix as a command for a HUMAN to run. infralens never changes infrastructure, so do not claim you fixed
+`search_logs` to dig in. Use positive, action-oriented language ("cost savings available",
+"reliability alert", "ownership gap"). Always quote estimated $/month, name the owner/team, and give the
+suggested fix as a command for a HUMAN to run. infralens never changes infrastructure, so do not claim you fixed
 anything. Costs are list-price estimates."""
 
 RO = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=True)
@@ -56,42 +58,44 @@ mcp = MCPServer("infralens", instructions=INSTRUCTIONS, version=__version__)
 @mcp.tool(annotations=RO)
 @audited("scan")
 def scan(providers: list[str] | None = None) -> dict:
-    """Full health scan across the configured clouds: incidents, waste and missing-ownership tags.
-    Returns totals, what is new or fixed since the last scan, and every finding with evidence and a fix."""
+    """Full discovery scan across the configured clouds: reliability alerts, cost savings opportunities
+    and ownership gaps. Returns totals, what is new or resolved since the last scan, and every discovery
+    with evidence and a suggested action."""
     r = engine().scan(providers=providers)
     return mask({
         "clouds": r.providers,
-        "summary": {"incidents": len(r.incidents), "waste_resources": len(r.waste),
-                    "monthly_waste_usd": r.monthly_waste_usd, "annual_waste_usd": round(r.monthly_waste_usd * 12),
-                    "hygiene_issues": len(r.hygiene), "new_since_last_scan": len(r.new_ids),
-                    "fixed_since_last_scan": len(r.resolved_ids)},
+        "summary": {"discoveries": len(r.findings), "reliability_alerts": len(r.incidents),
+                    "savings_opportunities": len(r.savings), "monthly_savings_usd": r.monthly_savings_usd,
+                    "annual_savings_usd": round(r.monthly_savings_usd * 12),
+                    "ownership_gaps": len(r.ownership), "new_since_last_scan": len(r.new_ids),
+                    "resolved_since_last_scan": len(r.resolved_ids)},
         "incidents": [_slim(f) for f in r.incidents],
-        "waste": [_slim(f) for f in r.waste],
-        "hygiene": [{"resource_id": f.resource_id, "cloud": f.cloud, "missing": f.evidence.get("missing")}
-                    for f in r.hygiene],
+        "savings": [_slim(f) for f in r.savings],
+        "ownership": [{"resource_id": f.resource_id, "cloud": f.cloud, "missing": f.evidence.get("missing")}
+                    for f in r.ownership],
         "errors": r.errors,
     })
 
 
 @mcp.tool(annotations=RO)
-@audited("find_waste")
-def find_waste(min_monthly_usd: float = 0.0, providers: list[str] | None = None) -> dict:
-    """Idle, unused and orphaned resources that cost money (unattached disks, idle VMs/DBs,
-    unused IPs, old snapshots), sorted by estimated monthly cost."""
-    r = engine().scan(categories=("waste",), providers=providers)
-    items = [f for f in r.waste if f.est_monthly_cost_usd >= min_monthly_usd]
+@audited("find_cost_savings")
+def find_cost_savings(min_monthly_usd: float = 0.0, providers: list[str] | None = None) -> dict:
+    """Cost savings opportunities: idle and unused resources you can reclaim (unattached disks,
+    idle VMs/DBs, unused IPs, old snapshots), sorted by estimated monthly savings, totals by team."""
+    r = engine().scan(categories=("savings",), providers=providers)
+    items = [f for f in r.savings if f.est_monthly_cost_usd >= min_monthly_usd]
     total = round(sum(f.est_monthly_cost_usd for f in items), 2)
     by_team: dict[str, float] = {}
     for f in items:
         by_team[f.team or "unowned"] = round(by_team.get(f.team or "unowned", 0) + f.est_monthly_cost_usd, 2)
-    return mask({"monthly_waste_usd": total, "annual_waste_usd": round(total * 12), "by_team": by_team,
+    return mask({"monthly_savings_usd": total, "annual_savings_usd": round(total * 12), "by_team": by_team,
                  "findings": [_slim(f) for f in items], "errors": r.errors})
 
 
 @mcp.tool(annotations=RO)
 @audited("find_incidents")
 def find_incidents(providers: list[str] | None = None) -> dict:
-    """Firing alarms, log error spikes and capacity risks, each correlated with the changes
+    """Reliability alerts: firing alarms, log error spikes and capacity risks, each correlated with the changes
     (deploys, config/API writes) that happened shortly before it started."""
     r = engine().scan(categories=("incident",), providers=providers)
     return mask({"incidents": [_slim(f) for f in r.incidents], "errors": r.errors})
@@ -149,7 +153,7 @@ def suppress_finding(finding_id: str, reason: str) -> dict:
 @mcp.tool(annotations=RO)
 @audited("savings_report")
 def savings_report() -> dict:
-    """Proof of value: realised savings from fixed waste, waste still open, incidents detected."""
+    """Proof of value: cost savings captured, cost savings still available, reliability alerts raised."""
     return engine().store.savings()
 
 
@@ -168,9 +172,10 @@ def policy_resource() -> str:
 
 @mcp.prompt()
 def morning_check() -> str:
-    """Daily cloud health check."""
-    return ("Run an infralens scan. Start with incidents (most severe first) and their likely cause, "
-            "then the top 5 waste items by monthly cost with owner and fix, then total savings available. "
+    """Daily discoveries check."""
+    return ("Run an infralens scan. Start with reliability alerts (most severe first) and their likely cause, "
+            "then the top 5 cost savings opportunities with owner and suggested action, "
+            "then total cost savings available. "
             "Keep it under 250 words.")
 
 

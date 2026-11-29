@@ -12,7 +12,7 @@ owner_tag_keys: [owner, Owner, created-by]
 team_tag_keys: [team, Team]
 env_tag_keys: [env, Environment]
 
-waste:
+savings:
   idle_cpu_percent: 5          # avg CPU below this...
   idle_lookback_days: 7        # ...over this many days = idle
   stopped_instance_days: 14
@@ -27,7 +27,7 @@ incidents:
   change_lookback_hours: 24
   correlation_minutes: 120     # changes up to 2h before an incident are suspects
 
-hygiene:
+ownership:
   required_tags: [owner, team, env]
 
 provider_options:

@@ -11,9 +11,9 @@ from pydantic import BaseModel, Field, computed_field
 
 
 class Category(str, Enum):
-    WASTE = "waste"          # money being spent on nothing
-    INCIDENT = "incident"    # something is broken or about to break
-    HYGIENE = "hygiene"      # missing ownership/tags, etc.
+    SAVINGS = "savings"          # cost savings opportunity: idle/unused spend you can reclaim
+    INCIDENT = "incident"    # reliability alert: broken now, or about to be
+    OWNERSHIP = "ownership"      # ownership gap: resource needs owner/team/env tags
 
 
 class Severity(str, Enum):
@@ -40,7 +40,7 @@ def utcnow() -> datetime:
 
 
 class Finding(BaseModel):
-    """A single, cloud-neutral observation. Every provider emits exactly this shape."""
+    """A discovery: one cloud-neutral observation. Every provider emits exactly this shape."""
 
     cloud: str                                   # aws | azure | gcp | mock | ...
     account: str = "default"                     # account / subscription / project
@@ -51,7 +51,7 @@ class Finding(BaseModel):
     resource_id: str
     title: str
     severity: Severity = Severity.MEDIUM
-    est_monthly_cost_usd: float = 0.0            # waste findings: what it costs per month
+    est_monthly_cost_usd: float = 0.0            # cost savings opportunities: what you get back per month
     evidence: dict[str, Any] = Field(default_factory=dict)
     recommendation: str = ""                     # suggested fix; infralens never applies it
     owner: str | None = None
@@ -92,17 +92,17 @@ class ScanResult(BaseModel):
     errors: list[str] = Field(default_factory=list)
 
     @property
-    def waste(self) -> list[Finding]:
-        return [f for f in self.findings if f.category == Category.WASTE]
+    def savings(self) -> list[Finding]:
+        return [f for f in self.findings if f.category == Category.SAVINGS]
 
     @property
     def incidents(self) -> list[Finding]:
         return [f for f in self.findings if f.category == Category.INCIDENT]
 
     @property
-    def hygiene(self) -> list[Finding]:
-        return [f for f in self.findings if f.category == Category.HYGIENE]
+    def ownership(self) -> list[Finding]:
+        return [f for f in self.findings if f.category == Category.OWNERSHIP]
 
     @property
-    def monthly_waste_usd(self) -> float:
-        return round(sum(f.est_monthly_cost_usd for f in self.waste), 2)
+    def monthly_savings_usd(self) -> float:
+        return round(sum(f.est_monthly_cost_usd for f in self.savings), 2)

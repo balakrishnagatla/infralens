@@ -15,7 +15,7 @@ from mcp.client.stdio import StdioServerParameters
 
 from infralens import mcp_server
 
-EXPECTED_TOOLS = {"scan", "find_waste", "find_incidents", "what_changed", "search_logs", "list_findings",
+EXPECTED_TOOLS = {"scan", "find_cost_savings", "find_incidents", "what_changed", "search_logs", "list_findings",
                   "acknowledge_finding", "suppress_finding", "savings_report", "list_providers"}
 
 
@@ -37,11 +37,11 @@ def test_in_memory_tools_and_scan():
             assert EXPECTED_TOOLS <= set(tools)
             assert tools["scan"].annotations.read_only_hint is True
             data = _payload(await c.call_tool("scan", {}))
-            assert data["summary"]["incidents"] == 3
-            assert data["summary"]["monthly_waste_usd"] > 500
-            waste = _payload(await c.call_tool("find_waste", {"min_monthly_usd": 100}))
-            assert all(f["est_monthly_cost_usd"] >= 100 for f in waste["findings"])
-            fid = waste["findings"][0]["id"]
+            assert data["summary"]["reliability_alerts"] == 3
+            assert data["summary"]["monthly_savings_usd"] > 500
+            savings = _payload(await c.call_tool("find_cost_savings", {"min_monthly_usd": 100}))
+            assert all(f["est_monthly_cost_usd"] >= 100 for f in savings["findings"])
+            fid = savings["findings"][0]["id"]
             bad = _payload(await c.call_tool("suppress_finding", {"finding_id": fid, "reason": " "}))
             assert "error" in bad
             ok = _payload(await c.call_tool("acknowledge_finding", {"finding_id": fid, "note": "on it"}))

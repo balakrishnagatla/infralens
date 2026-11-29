@@ -1,18 +1,18 @@
 # infralens
 
-**Find wasted cloud money and catch incidents early, across any cloud, through any AI.**
+**Discover cloud cost savings and catch reliability issues early, across any cloud, through any AI.**
 
 infralens is an open-source, vendor-neutral platform layer. You plug clouds in on one side
 (AWS, Azure, more via plugins) and AI clients on the other (Claude, ChatGPT, Cursor, local models via
 Ollama), speaking the open [Model Context Protocol](https://modelcontextprotocol.io). It is
-**read-only by design**: it finds and explains problems, and a human applies the fix.
+**read-only by design**: it discovers and explains, and a human takes the suggested action.
 
 ```
  any cloud                      infralens                                    any AI
 ┌───────────┐   ┌──────────────────────────────────────────────┐   ┌──────────────────────┐
 │ AWS       │   │ provider plugins → one Finding schema        │   │ Claude (Desktop/Code)│
 │ Azure β   │──►│ policy-as-code · ownership · correlation     │──►│ ChatGPT (Dev Mode)   │
-│ mock      │   │ lifecycle + dedupe · savings tracking        │MCP│ Cursor / VS Code     │
+│ mock      │   │ lifecycle + dedupe · cost savings tracking   │MCP│ Cursor / VS Code     │
 │ GCP, k8s… │   │ secret masking · audit log · read-only IAM   │   │ Ollama (via ollmcp)  │
 └───────────┘   └──────────────────────────────────────────────┘   └──────────────────────┘
                     ▲ Ask mode: chat with your cloud     ▲ Watch mode: daily scan → GitHub Issue / Slack
@@ -20,12 +20,12 @@ Ollama), speaking the open [Model Context Protocol](https://modelcontextprotocol
 
 ## Why
 
-Two things hurt every platform team, every week:
+Every platform team has two big opportunities hiding in plain sight:
 
-1. **Paying for nothing.** Forgotten volumes, idle instances, databases with zero connections, unused IPs,
-   ancient snapshots. Nobody owns them, so nobody deletes them.
-2. **Finding out too late.** Error rates creep up after a deploy, a disk fills up over a week, and you
-   learn about it from a customer. Then you spend 40 minutes jumping between consoles to work out *what changed*.
+1. **Cost savings waiting to be captured.** Idle instances, unattached volumes, databases with zero connections,
+   unused IPs and old snapshots. Once each one has an owner and a one-line action, the money comes back.
+2. **Knowing first.** Error rates creep up after a deploy, a disk fills up over a week. Spot it early and
+   answer *what changed?* in seconds instead of 40 minutes across consoles.
 
 AI assistants can reason about this, but they can't *see* your cloud. infralens gives them safe,
 structured, read-only eyes, and a standard so the same tools work on every cloud and with every model.
@@ -34,10 +34,10 @@ structured, read-only eyes, and a standard so the same tools work on every cloud
 
 | | Checks (v0.1) |
 |---|---|
-| 💸 **Waste** | Unattached volumes/disks · idle VMs (CPU below threshold over N days) · idle databases (0 connections) · unused public IPs · old snapshots · stopped-but-still-billing instances |
-| 🚨 **Incidents** | Firing alarms · log error spikes vs. baseline · capacity running out · **"what changed?"**: every incident is correlated with deploys/API writes (CloudTrail, Azure Activity Log) just before it started |
-| 🏷️ **Hygiene** | Resources missing ownership tags (`owner`, `team`, `env`) |
-| 📈 **Proof of value** | Every finding has a stable ID and lifecycle (new → open → acknowledged/suppressed → resolved). Fixed waste is counted as **realised savings** |
+| 💰 **Cost savings opportunities** | Unattached volumes/disks · idle VMs (CPU below threshold over N days) · idle databases (0 connections) · unused public IPs · old snapshots · stopped-but-still-billing instances |
+| 🛡️ **Reliability alerts** | Firing alarms · log error spikes vs. baseline · capacity running out · **"what changed?"**: every incident is correlated with deploys/API writes (CloudTrail, Azure Activity Log) just before it started |
+| 🏷️ **Ownership gaps** | Resources that need ownership tags (`owner`, `team`, `env`) so discoveries reach the right team |
+| 📈 **Proof of value** | Every finding has a stable ID and lifecycle (new → open → acknowledged/suppressed → resolved). Resolved cost savings opportunities are counted as **realised savings** |
 
 Example (from the built-in mock environment, see [`docs/sample-report.md`](docs/sample-report.md)):
 
@@ -46,7 +46,7 @@ Example (from the built-in mock environment, see [`docs/sample-report.md`](docs/
 > **Likely cause:** `RegisterTaskDefinition` on `payment-api:149 (env DB_POOL_MAX 50 -> 20)` by
 > `role/github-actions-deployer`, 6 min before it started ⬅ same service
 >
-> 💸 **$533/mo ($6,396/yr) of waste** in 5 resources, each with an owner and the exact command to fix it.
+> 💰 **$533/mo ($6,396/yr) of cost savings available** across 5 resources, each with an owner and a ready-to-run action.
 
 ## Quick start (no cloud account needed)
 
@@ -58,7 +58,7 @@ infralens scan                         # scans the built-in mock environment
 **Full local demo against a simulated AWS account** (Docker, nothing to sign up for):
 
 ```bash
-docker compose up --build -d          # simulated AWS → seeded with waste + an incident → MCP server on :8080
+docker compose up --build -d          # simulated AWS → seeded with cost savings opportunities + a reliability alert → MCP server on :8080
 curl localhost:8080/healthz
 python demo/mcp_client_demo.py http://localhost:8080/mcp change-me-local-demo   # talk to it like an AI would
 docker compose run --rm infralens scan                                             # Markdown report
@@ -92,7 +92,7 @@ UI can't send a bearer header, set `INFRALENS_ALLOW_QUERY_TOKEN=1` and use `http
 
 Then just ask:
 
-- *"Where are we wasting money on AWS? Group it by team."*
+- *"Where can we save money on AWS? Group it by team."*
 - *"Why is payment-api failing? What changed right before it started?"*
 - *"Search the payment-api logs for 'pool exhausted' in the last 30 minutes."*
 - *"Suppress the snapshot finding; it's our legal-hold backup."*
@@ -102,14 +102,14 @@ Then just ask:
 
 | Tool | Purpose |
 |---|---|
-| `scan` | Everything: incidents, waste, hygiene, new/fixed since the last scan |
-| `find_waste` | Waste only, totals by team |
-| `find_incidents` | Alarms, log spikes, capacity risks, each with suspected changes |
+| `scan` | All discoveries: reliability alerts, cost savings opportunities, ownership gaps, new/resolved since last scan |
+| `find_cost_savings` | Cost savings opportunities, totals by team |
+| `find_incidents` | Reliability alerts: alarms, log spikes, capacity risks, each with suspected changes |
 | `what_changed` | Deploys and write events in the last N hours |
 | `search_logs` | Free-text log search (secrets masked) |
 | `list_findings` | Tracked findings with lifecycle status |
 | `acknowledge_finding` / `suppress_finding` | Triage. Changes infralens state only, **never the cloud** |
-| `savings_report` | Realised savings, open waste, incidents caught |
+| `savings_report` | Cost savings captured, cost savings still available, reliability alerts raised |
 | `list_providers` | Installed and enabled cloud plugins |
 
 Plus prompts `morning_check` and `investigate(service)`, and resource `infralens://policy`.
@@ -136,7 +136,7 @@ from Secrets Manager), the daily **Lambda** + **EventBridge Scheduler**, an encr
 [`deploy/aws/README.md`](deploy/aws/README.md).
 
 Want real findings in a sandbox account? [`demo/sandbox-tofu`](demo/sandbox-tofu) creates a few cheap,
-deliberately wasteful resources (`tofu destroy` when done).
+idle resources to discover (`tofu destroy` when done).
 
 ## Policy as code
 
@@ -163,10 +163,10 @@ from infralens.providers.base import Provider
 
 class GCPProvider(Provider):
     name = "gcp"
-    def find_waste(self): ...          # -> list[Finding]
+    def find_cost_savings(self): ...        # -> list[Finding]
     def find_incidents(self): ...      # -> list[Finding]
     def recent_changes(self, since): ...  # -> list[Change]
-    def list_resources(self): ...      # optional, for tag hygiene
+    def list_resources(self): ...      # optional, for ownership gaps
 ```
 
 Register it in `providers/__init__.py`, or ship it as a separate package via the `infralens.providers`
@@ -174,7 +174,7 @@ entry point. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Roadmap
 
-- [x] AWS: waste, alarms, log spikes, CloudTrail correlation, hygiene
+- [x] AWS: cost savings opportunities, alarms, log spikes, CloudTrail correlation, ownership gaps
 - [x] Azure (beta): unattached disks, stopped-not-deallocated VMs, unused IPs, alerts, Activity Log
 - [x] MCP over stdio + Streamable HTTP, watch mode, Lambda/GitHub Actions, OpenTofu
 - [ ] GCP provider · Kubernetes provider (idle workloads, crash loops, OOMKills)
@@ -190,4 +190,4 @@ pytest -q            # 27 tests: core, AWS (simulated with moto), Azure (SDK fak
 ruff check src tests demo
 ```
 
-Costs are on-demand list-price estimates for ranking waste, not invoices. MIT licensed.
+Costs are on-demand list-price estimates for ranking cost savings opportunities, not invoices. MIT licensed.

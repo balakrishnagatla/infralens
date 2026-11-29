@@ -10,10 +10,10 @@ import yaml
 from pydantic import BaseModel, Field
 
 
-class WastePolicy(BaseModel):
+class SavingsPolicy(BaseModel):
     idle_cpu_percent: float = 5.0          # below this average CPU = idle
     idle_lookback_days: int = 7
-    stopped_instance_days: int = 14        # stopped longer than this = forgotten
+    stopped_instance_days: int = 14        # stopped longer than this = cost savings opportunity
     snapshot_max_age_days: int = 90
     min_monthly_cost_usd: float = 1.0      # ignore findings cheaper than this
 
@@ -28,7 +28,7 @@ class IncidentPolicy(BaseModel):
     correlation_minutes: int = 120         # change within N min before incident = suspect
 
 
-class HygienePolicy(BaseModel):
+class OwnershipPolicy(BaseModel):
     required_tags: list[str] = Field(default_factory=lambda: ["owner", "team", "env"])
 
 
@@ -41,9 +41,9 @@ class Policy(BaseModel):
     owner_tag_keys: list[str] = Field(default_factory=lambda: ["owner", "Owner", "created-by"])
     team_tag_keys: list[str] = Field(default_factory=lambda: ["team", "Team"])
     env_tag_keys: list[str] = Field(default_factory=lambda: ["env", "Environment", "environment"])
-    waste: WastePolicy = Field(default_factory=WastePolicy)
+    savings: SavingsPolicy = Field(default_factory=SavingsPolicy)
     incidents: IncidentPolicy = Field(default_factory=IncidentPolicy)
-    hygiene: HygienePolicy = Field(default_factory=HygienePolicy)
+    ownership: OwnershipPolicy = Field(default_factory=OwnershipPolicy)
     provider_options: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
     def is_ignored(self, tags: dict[str, str]) -> bool:

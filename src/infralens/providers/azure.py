@@ -57,7 +57,7 @@ class AzureProvider(Provider):
     def _f(self, region: str, **kw) -> Finding:
         return Finding(cloud="azure", account=self.subscription or "default", region=region or "global", **kw)
 
-    def find_waste(self) -> list[Finding]:
+    def find_cost_savings(self) -> list[Finding]:
         out: list[Finding] = []
         compute = self._client("compute")
         for d in compute.disks.list():
@@ -66,7 +66,7 @@ class AzureProvider(Provider):
             sku = d.sku.name if d.sku else "Standard_LRS"
             cost = round((d.disk_size_gb or 0) * AZURE["disk_gb_month"].get(sku, 0.075), 2)
             out.append(self._f(
-                d.location, category=Category.WASTE, check="unattached_volume", resource_type="managed_disk",
+                d.location, category=Category.SAVINGS, check="unattached_volume", resource_type="managed_disk",
                 resource_id=d.id, title=f"{d.disk_size_gb} GiB {sku} managed disk '{d.name}' is unattached",
                 severity=Severity.MEDIUM if cost >= 20 else Severity.LOW, est_monthly_cost_usd=cost,
                 evidence={"size_gb": d.disk_size_gb, "sku": sku, "resource_group": _rg(d.id)},
@@ -76,7 +76,7 @@ class AzureProvider(Provider):
             codes = [s.code for s in (iv.statuses or [])]
             if "PowerState/stopped" in codes:   # stopped but NOT deallocated: still billed for compute
                 out.append(self._f(
-                    vm.location, category=Category.WASTE, check="stopped_not_deallocated", resource_type="vm",
+                    vm.location, category=Category.SAVINGS, check="stopped_not_deallocated", resource_type="vm",
                     resource_id=vm.id, title=f"VM '{vm.name}' is stopped but not deallocated (still billed)",
                     severity=Severity.HIGH, est_monthly_cost_usd=float(self.options.get("vm_default_monthly", 70)),
                     evidence={"vm_size": vm.hardware_profile.vm_size if vm.hardware_profile else None,
@@ -86,7 +86,7 @@ class AzureProvider(Provider):
         for ip in network.public_ip_addresses.list_all():
             if ip.ip_configuration is None and getattr(ip, "nat_gateway", None) is None:
                 out.append(self._f(
-                    ip.location, category=Category.WASTE, check="unassociated_ip", resource_type="public_ip",
+                    ip.location, category=Category.SAVINGS, check="unassociated_ip", resource_type="public_ip",
                     resource_id=ip.id, title=f"Public IP '{ip.name}' is not associated",
                     severity=Severity.LOW, est_monthly_cost_usd=round(AZURE["public_ip_hour"] * HOURS_PER_MONTH, 2),
                     evidence={"ip_address": ip.ip_address}, recommendation=f"az network public-ip delete --ids {ip.id}",

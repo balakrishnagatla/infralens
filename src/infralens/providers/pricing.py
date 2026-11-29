@@ -1,6 +1,6 @@
 """Rough list-price estimates (USD, on-demand, us-east-1 / eastus, Nov 2026).
 
-These are *estimates* used to rank waste, not invoices. Override any value in
+These are *estimates* used to rank savings, not invoices. Override any value in
 infralens.yaml under provider_options.<cloud>.prices.
 """
 

@@ -9,25 +9,27 @@ ICON = {Severity.CRITICAL: "🔴", Severity.HIGH: "🟠", Severity.MEDIUM: "🟡
 
 def _who(f) -> str:
     who = " / ".join(x for x in (f.team, f.owner) if x)
-    return who or "**unowned**"
+    return who or "_owner needed_"
 
 
 def render_markdown(r: ScanResult, savings: dict | None = None, ai_summary: str | None = None) -> str:
     new = set(r.new_ids)
     lines = [
-        f"# infralens daily cloud health report: {r.started_at:%Y-%m-%d %H:%M} UTC",
+        f"# infralens daily discoveries: {r.started_at:%Y-%m-%d %H:%M} UTC",
         "",
         f"**Clouds scanned:** {', '.join(r.providers)} · "
-        f"**Incidents:** {len(r.incidents)} · "
-        f"**Waste:** ${r.monthly_waste_usd:,.2f}/mo (${r.monthly_waste_usd * 12:,.0f}/yr) in "
-        f"{len(r.waste)} resources · **Hygiene:** {len(r.hygiene)} · "
-        f"**New since last scan:** {len(new)} · **Fixed since last scan:** {len(r.resolved_ids)}",
+        f"**Discoveries:** {len(r.findings)} · "
+        f"**Cost savings available:** ${r.monthly_savings_usd:,.2f}/mo (${r.monthly_savings_usd * 12:,.0f}/yr) "
+        f"across {len(r.savings)} resources · **Reliability alerts:** {len(r.incidents)} · "
+        f"**Ownership gaps:** {len(r.ownership)} · "
+        f"**New today:** {len(new)} · **Resolved since last scan:** {len(r.resolved_ids)}"
+        f"{' 🎉' if r.resolved_ids else ''}",
         "",
     ]
     if ai_summary:
         lines += ["## AI summary", "", ai_summary.strip(), ""]
     if r.incidents:
-        lines += ["## 🚨 Incidents and early warnings", ""]
+        lines += ["## 🛡️ Reliability alerts: catch it before customers do", ""]
         for f in r.incidents:
             tag = " `NEW`" if f.id in new else ""
             lines.append(f"### {ICON[f.severity]} {f.title}{tag}")
@@ -43,32 +45,33 @@ def render_markdown(r: ScanResult, savings: dict | None = None, ai_summary: str 
                 lines.append(f"- **Suggested next step:** {f.recommendation}")
             lines.append(f"- id: `{f.id}`")
             lines.append("")
-    if r.waste:
-        lines += ["## 💸 Waste: money spent on nothing", "",
-                  "| | Resource | What | $/mo | Owner | Suggested fix |", "|---|---|---|---:|---|---|"]
-        for f in r.waste:
+    if r.savings:
+        lines += ["## 💰 Cost savings opportunities: money you can get back", "",
+                  "| | Resource | What we discovered | $/mo | Owner | Suggested action |", "|---|---|---|---:|---|---|"]
+        for f in r.savings:
             tag = " 🆕" if f.id in new else ""
             fix = f.recommendation.replace("|", "\\|")
             lines.append(f"| {ICON[f.severity]}{tag} | `{f.resource_id}` ({f.cloud}/{f.region}) | {f.title} | "
                          f"{f.est_monthly_cost_usd:,.2f} | {_who(f)} | {fix} |")
-        lines.append(f"| | | **Total** | **{r.monthly_waste_usd:,.2f}** | | |")
+        lines.append(f"| | | **Total cost savings available** | **{r.monthly_savings_usd:,.2f}** | | |")
         lines.append("")
-    if r.hygiene:
-        lines += [f"## 🏷️ Hygiene ({len(r.hygiene)} resources missing ownership tags)", ""]
-        for f in r.hygiene[:15]:
-            lines.append(f"- `{f.resource_id}` ({f.cloud}): missing {', '.join(f.evidence.get('missing', []))}")
-        if len(r.hygiene) > 15:
-            lines.append(f"- …and {len(r.hygiene) - 15} more")
+    if r.ownership:
+        lines += [f"## 🏷️ Ownership gaps: {len(r.ownership)} resources waiting for an owner", ""]
+        for f in r.ownership[:15]:
+            lines.append(f"- `{f.resource_id}` ({f.cloud}): add {', '.join(f.evidence.get('missing', []))}")
+        if len(r.ownership) > 15:
+            lines.append(f"- …and {len(r.ownership) - 15} more")
         lines.append("")
     if savings:
-        lines += ["## 📈 Impact so far", "",
-                  f"- Realised savings: **${savings['realised_monthly_savings_usd']:,.2f}/mo** "
+        lines += ["## 🏆 Impact so far", "",
+                  f"- Cost savings captured: **${savings['realised_monthly_savings_usd']:,.2f}/mo** "
                   f"(${savings['realised_annual_savings_usd']:,.0f}/yr) from "
-                  f"{savings['resolved_waste_findings']} fixed resources",
-                  f"- Waste still open: ${savings['open_monthly_waste_usd']:,.2f}/mo",
-                  f"- Incidents detected: {savings['incidents_detected_total']} · Scans run: {savings['scans_run']}",
+                  f"{savings['captured_savings_findings']} resolved resources",
+                  f"- Cost savings still available: ${savings['open_monthly_savings_usd']:,.2f}/mo",
+                  f"- Reliability alerts raised early: {savings['incidents_detected_total']} · "
+                  f"Scans run: {savings['scans_run']}",
                   ""]
     if r.errors:
-        lines += ["## ⚠️ Scan errors", ""] + [f"- {e}" for e in r.errors] + [""]
+        lines += ["## ⚠️ Scan notes", ""] + [f"- {e}" for e in r.errors] + [""]
     lines += ["---", "_infralens is read-only: it never changes your cloud. Costs are list-price estimates._"]
     return "\n".join(lines)

@@ -17,8 +17,9 @@ from .report import render_markdown
 from .safety import mask, write_audit
 
 SYSTEM = ("You are an SRE + FinOps assistant. You receive a JSON cloud scan. Write a triage summary in "
-          "<=150 words: 1) what needs attention NOW (incidents, likely cause), 2) biggest money leaks with "
-          "owner, 3) one-line overall verdict. Only use facts in the JSON. Never claim anything was fixed.")
+          "<=150 words, positive and action-oriented: 1) reliability alerts that need attention now and their "
+          "likely cause, 2) the biggest cost savings opportunities with owner, 3) one-line overall verdict. "
+          "Only use facts in the JSON. Never claim anything was fixed.")
 
 
 def ai_summary(r: ScanResult, model: str) -> str | None:
@@ -28,12 +29,12 @@ def ai_summary(r: ScanResult, model: str) -> str | None:
     except ImportError:
         return None
     payload = mask({
-        "monthly_waste_usd": r.monthly_waste_usd,
+        "monthly_savings_usd": r.monthly_savings_usd,
         "incidents": [{k: f.model_dump(mode="json")[k] for k in
                        ("title", "severity", "resource_id", "evidence", "team", "owner")} for f in r.incidents],
-        "waste": [{"title": f.title, "usd_month": f.est_monthly_cost_usd, "team": f.team, "owner": f.owner,
-                   "resource": f.resource_id} for f in r.waste[:15]],
-        "hygiene_count": len(r.hygiene),
+        "savings": [{"title": f.title, "usd_month": f.est_monthly_cost_usd, "team": f.team, "owner": f.owner,
+                   "resource": f.resource_id} for f in r.savings[:15]],
+        "ownership_gap_count": len(r.ownership),
     })
     try:
         resp = completion(model=model, messages=[{"role": "system", "content": SYSTEM},
@@ -72,7 +73,8 @@ def run_daily(engine: Engine, model: str | None = None, out: str | None = None,
         with open(out, "w") as fh:
             fh.write(md)
     if github_repo and os.environ.get("GITHUB_TOKEN"):
-        title = (f"infralens: {len(r.incidents)} incidents, ${r.monthly_waste_usd:,.0f}/mo waste "
+        title = (f"infralens discoveries: ${r.monthly_savings_usd:,.0f}/mo cost savings available, "
+                 f"{len(r.incidents)} reliability alerts "
                  f"({r.started_at:%Y-%m-%d})")
         publish_github_issue(github_repo, title, md, os.environ["GITHUB_TOKEN"])
     if slack and os.environ.get("SLACK_WEBHOOK_URL"):

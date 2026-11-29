@@ -22,7 +22,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install ".[aws,ai]"
-      - name: Restore finding history (lifecycle + savings tracking)
+      - name: Restore discovery history (lifecycle + cost savings tracking)
         uses: actions/cache@v4
         with:
           path: .infralens-state

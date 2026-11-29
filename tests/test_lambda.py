@@ -17,10 +17,10 @@ def test_lambda_daily_run_persists_state(monkeypatch):
         monkeypatch.setenv("INFRALENS_PROVIDERS", "mock")
         assert lambda_handler.handler({}, None)["ok"]
         report = s3.get_object(Bucket="il-state", Key="infralens/latest-report.md")["Body"].read().decode()
-        assert "Waste" in report and "New since last scan:** 10" in report
+        assert "Cost savings" in report and "New today:** 10" in report
         assert lambda_handler.handler({}, None)["ok"]
         report2 = s3.get_object(Bucket="il-state", Key="infralens/latest-report.md")["Body"].read().decode()
-        assert "New since last scan:** 0" in report2, "second run must remember the first (state in S3)"
+        assert "New today:** 0" in report2, "second run must remember the first (state in S3)"
         assert "Scans run: 2" in report2
         import os
         assert os.environ.get("INFRALENS_TEST_SECRET") == "x"
