@@ -1,0 +1,52 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e ".[aws,dev]"
+      - run: ruff check src tests demo
+      - run: pytest -q
+
+  opentofu:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        dir: [deploy/aws, demo/sandbox-tofu]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: opentofu/setup-opentofu@v1
+      - run: tofu fmt -check -recursive
+        working-directory: ${{ matrix.dir }}
+      - run: tofu init -backend=false -input=false && tofu validate
+        working-directory: ${{ matrix.dir }}
+
+  docker-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start the zero-cloud demo (simulated AWS -> seed -> MCP server)
+        run: docker compose up -d --build --wait infralens
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "mcp>=2" httpx anyio
+      - name: Call the MCP server like an AI client would
+        run: python demo/mcp_client_demo.py http://localhost:8080/mcp change-me-local-demo
+      - if: always()
+        run: docker compose logs --no-color | tail -100

@@ -1,0 +1,52 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "infralens-mcp"
+version = "0.1.0"
+description = "Vendor-neutral platform layer that lets any AI agent find cloud waste and catch incidents early, across any cloud, through MCP."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+keywords = ["mcp", "finops", "sre", "aws", "azure", "ai-agents", "platform-engineering"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Topic :: System :: Monitoring",
+]
+dependencies = [
+  "mcp>=1.2",
+  "pydantic>=2",
+  "pyyaml>=6",
+]
+
+[project.optional-dependencies]
+aws = ["boto3>=1.34"]
+azure = [
+  "azure-identity>=1.15",
+  "azure-mgmt-compute>=30",
+  "azure-mgmt-network>=25",
+  "azure-mgmt-alertsmanagement>=1.0",
+  "azure-mgmt-monitor>=6",
+]
+ai = ["litellm>=1.40"]
+all = ["infralens-mcp[aws,azure,ai]"]
+dev = ["pytest>=8", "moto[ec2,logs,cloudwatch,cloudtrail,rds,s3,secretsmanager]>=5", "boto3>=1.34", "ruff>=0.5"]
+
+[project.scripts]
+infralens = "infralens.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/infralens"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["B008"]

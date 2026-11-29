@@ -1,0 +1,49 @@
+# Optional: run watch mode from GitHub Actions instead of Lambda.
+# Uses GitHub OIDC -> a read-only AWS role (no long-lived keys). Opens the report as an issue.
+name: infralens daily scan
+
+on:
+  schedule:
+    - cron: "0 13 * * 1-5"     # 07:00 US Central, weekdays
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+  issues: write
+
+jobs:
+  scan:
+    if: vars.INFRALENS_AWS_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ".[aws,ai]"
+      - name: Restore finding history (lifecycle + savings tracking)
+        uses: actions/cache@v4
+        with:
+          path: .infralens-state
+          key: infralens-state-${{ github.run_id }}
+          restore-keys: infralens-state-
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.INFRALENS_AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+      - name: Scan and publish
+        env:
+          INFRALENS_DB: .infralens-state/state.db
+          INFRALENS_AUDIT_LOG: .infralens-state/audit.jsonl
+          INFRALENS_PROVIDERS: aws
+          INFRALENS_REGIONS: ${{ vars.AWS_REGION || 'us-east-1' }}
+          INFRALENS_MODEL: ${{ vars.INFRALENS_MODEL }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: infralens daily --github-repo "${{ github.repository }}" --out report.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: infralens-report
+          path: report.md

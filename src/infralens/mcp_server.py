@@ -1,0 +1,245 @@
+"""MCP server: exposes infralens to any MCP client (Claude, ChatGPT, Cursor, Ollama via ollmcp, ...).
+
+Local:  infralens serve                      (stdio, for Claude Desktop / Claude Code / ollmcp)
+Cloud:  infralens serve --http --port 8080   (Streamable HTTP at /mcp, bearer-token protected)
+"""
+
+from __future__ import annotations
+
+import hmac
+import os
+from typing import Any
+
+try:  # MCP Python SDK v2
+    from mcp.server.mcpserver import MCPServer
+except ImportError:  # pragma: no cover - SDK v1
+    from mcp.server.fastmcp import FastMCP as MCPServer  # type: ignore[no-redef]
+from mcp.types import ToolAnnotations
+
+from . import __version__
+from .engine import Engine
+from .policy import load_policy
+from .providers import available
+from .safety import audited, mask
+
+INSTRUCTIONS = """infralens gives you READ-ONLY visibility into the user's cloud accounts (AWS, Azure, ...).
+Use it to (1) find wasted money: idle, unused, orphaned resources, and (2) catch and diagnose incidents
+early: firing alarms, log error spikes, capacity risks, and what changed right before them.
+Typical flow: run `scan` first for the full picture; for an incident, call `what_changed` and
+`search_logs` to dig in. Always quote estimated $/month, name the owner/team, and give the suggested
+fix as a command for a HUMAN to run. infralens never changes infrastructure, so do not claim you fixed
+anything. Costs are list-price estimates."""
+
+RO = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=True)
+STATE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True,
+                        open_world_hint=False)
+
+_engine: Engine | None = None
+
+
+def engine() -> Engine:
+    global _engine
+    if _engine is None:
+        _engine = Engine(load_policy(os.environ.get("INFRALENS_POLICY")))
+    return _engine
+
+
+def _slim(f: Any) -> dict:
+    d = f.model_dump(mode="json") if hasattr(f, "model_dump") else dict(f)
+    d.pop("tags", None)
+    return d
+
+
+mcp = MCPServer("infralens", instructions=INSTRUCTIONS, version=__version__)
+
+
+@mcp.tool(annotations=RO)
+@audited("scan")
+def scan(providers: list[str] | None = None) -> dict:
+    """Full health scan across the configured clouds: incidents, waste and missing-ownership tags.
+    Returns totals, what is new or fixed since the last scan, and every finding with evidence and a fix."""
+    r = engine().scan(providers=providers)
+    return mask({
+        "clouds": r.providers,
+        "summary": {"incidents": len(r.incidents), "waste_resources": len(r.waste),
+                    "monthly_waste_usd": r.monthly_waste_usd, "annual_waste_usd": round(r.monthly_waste_usd * 12),
+                    "hygiene_issues": len(r.hygiene), "new_since_last_scan": len(r.new_ids),
+                    "fixed_since_last_scan": len(r.resolved_ids)},
+        "incidents": [_slim(f) for f in r.incidents],
+        "waste": [_slim(f) for f in r.waste],
+        "hygiene": [{"resource_id": f.resource_id, "cloud": f.cloud, "missing": f.evidence.get("missing")}
+                    for f in r.hygiene],
+        "errors": r.errors,
+    })
+
+
+@mcp.tool(annotations=RO)
+@audited("find_waste")
+def find_waste(min_monthly_usd: float = 0.0, providers: list[str] | None = None) -> dict:
+    """Idle, unused and orphaned resources that cost money (unattached disks, idle VMs/DBs,
+    unused IPs, old snapshots), sorted by estimated monthly cost."""
+    r = engine().scan(categories=("waste",), providers=providers)
+    items = [f for f in r.waste if f.est_monthly_cost_usd >= min_monthly_usd]
+    total = round(sum(f.est_monthly_cost_usd for f in items), 2)
+    by_team: dict[str, float] = {}
+    for f in items:
+        by_team[f.team or "unowned"] = round(by_team.get(f.team or "unowned", 0) + f.est_monthly_cost_usd, 2)
+    return mask({"monthly_waste_usd": total, "annual_waste_usd": round(total * 12), "by_team": by_team,
+                 "findings": [_slim(f) for f in items], "errors": r.errors})
+
+
+@mcp.tool(annotations=RO)
+@audited("find_incidents")
+def find_incidents(providers: list[str] | None = None) -> dict:
+    """Firing alarms, log error spikes and capacity risks, each correlated with the changes
+    (deploys, config/API writes) that happened shortly before it started."""
+    r = engine().scan(categories=("incident",), providers=providers)
+    return mask({"incidents": [_slim(f) for f in r.incidents], "errors": r.errors})
+
+
+@mcp.tool(annotations=RO)
+@audited("what_changed")
+def what_changed(hours: int = 24, providers: list[str] | None = None) -> dict:
+    """Write/deploy events in the last N hours (CloudTrail, Azure Activity Log, ...), newest first."""
+    hours = max(1, min(hours, 24 * 7))
+    changes = engine().what_changed(hours=hours, providers=providers)
+    return mask({"hours": hours, "count": len(changes),
+                 "changes": [c.model_dump(mode="json") for c in changes[:100]]})
+
+
+@mcp.tool(annotations=RO)
+@audited("search_logs")
+def search_logs(query: str, minutes: int = 60, source: str | None = None,
+                providers: list[str] | None = None) -> dict:
+    """Search recent logs for a term (e.g. 'timeout', 'pool exhausted'); `source` narrows to one log
+    group. Use '*' to sample everything. Secrets are masked before results are returned."""
+    minutes = max(1, min(minutes, 24 * 60))
+    rows = engine().search_logs(query, minutes=minutes, source=source, providers=providers)
+    return {"query": query, "minutes": minutes, "count": len(rows), "lines": rows}
+
+
+@mcp.tool(annotations=RO)
+@audited("list_findings")
+def list_findings(status: str | None = None, category: str | None = None) -> dict:
+    """Tracked findings from previous scans with lifecycle status
+    (new | open | acknowledged | suppressed | resolved) and first/last seen times."""
+    rows = engine().store.list(status=status, category=category)
+    for r in rows:
+        r.pop("tags", None)
+    return mask({"count": len(rows), "findings": rows[:200]})
+
+
+@mcp.tool(annotations=STATE)
+@audited("acknowledge_finding")
+def acknowledge_finding(finding_id: str, note: str = "") -> dict:
+    """Mark a finding as acknowledged (someone is on it). Changes infralens state only, never the cloud."""
+    return {"finding_id": finding_id, "acknowledged": engine().acknowledge(finding_id, note)}
+
+
+@mcp.tool(annotations=STATE)
+@audited("suppress_finding")
+def suppress_finding(finding_id: str, reason: str) -> dict:
+    """Hide a finding from future reports (e.g. 'intentional DR standby'). A reason is required.
+    Changes infralens state only, never the cloud."""
+    if not reason.strip():
+        return {"error": "A reason is required to suppress a finding."}
+    return {"finding_id": finding_id, "suppressed": engine().suppress(finding_id, reason)}
+
+
+@mcp.tool(annotations=RO)
+@audited("savings_report")
+def savings_report() -> dict:
+    """Proof of value: realised savings from fixed waste, waste still open, incidents detected."""
+    return engine().store.savings()
+
+
+@mcp.tool(annotations=RO)
+@audited("list_providers")
+def list_providers() -> dict:
+    """Which cloud plugins are installed and which are enabled by policy."""
+    return {"installed": available(), "enabled": engine().provider_names}
+
+
+@mcp.resource("infralens://policy")
+def policy_resource() -> str:
+    """The active infralens policy (thresholds, ignore rules, required tags)."""
+    return engine().policy.model_dump_json(indent=2)
+
+
+@mcp.prompt()
+def morning_check() -> str:
+    """Daily cloud health check."""
+    return ("Run an infralens scan. Start with incidents (most severe first) and their likely cause, "
+            "then the top 5 waste items by monthly cost with owner and fix, then total savings available. "
+            "Keep it under 250 words.")
+
+
+@mcp.prompt()
+def investigate(service: str) -> str:
+    """Investigate an incident for one service."""
+    return (f"Investigate why '{service}' is unhealthy. Use find_incidents, what_changed (last 6 hours) and "
+            f"search_logs for errors in {service}. Give: what is broken, since when, the most likely cause "
+            "with evidence, and the exact command a human should run to fix or roll back.")
+
+
+# --- HTTP hosting with bearer-token auth ------------------------------------------------------------
+class BearerAuth:
+    """Minimal ASGI middleware: require `Authorization: Bearer $INFRALENS_API_TOKEN` (except /healthz)."""
+
+    def __init__(self, app, token: str):
+        self.app, self.token = app, token.encode()
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope.get("path") != "/healthz":
+            headers = dict(scope.get("headers") or [])
+            got = headers.get(b"authorization", b"")
+            ok = got.startswith(b"Bearer ") and hmac.compare_digest(got[7:], self.token)
+            if not ok and os.environ.get("INFRALENS_ALLOW_QUERY_TOKEN") == "1":
+                # For MCP clients whose connector UI can't send headers. Demo use only: URLs get logged.
+                from urllib.parse import parse_qs
+
+                q = parse_qs((scope.get("query_string") or b"").decode())
+                ok = hmac.compare_digest(q.get("token", [""])[0].encode(), self.token)
+            if not ok:
+                await send({"type": "http.response.start", "status": 401,
+                            "headers": [(b"content-type", b"application/json"),
+                                        (b"www-authenticate", b"Bearer")]})
+                await send({"type": "http.response.body", "body": b'{"error":"unauthorized"}'})
+                return
+        await self.app(scope, receive, send)
+
+
+_health_registered = False
+
+
+def http_app():
+    global _health_registered
+    from starlette.responses import JSONResponse
+
+    if not _health_registered:
+        @mcp.custom_route("/healthz", methods=["GET"])
+        async def healthz(_request):  # noqa: ANN001
+            return JSONResponse({"ok": True, "version": __version__})
+
+        _health_registered = True
+
+    try:
+        app = mcp.streamable_http_app(host="0.0.0.0")
+    except TypeError:  # pragma: no cover - SDK v1
+        app = mcp.streamable_http_app()
+    token = os.environ.get("INFRALENS_API_TOKEN", "")
+    if not token:
+        if os.environ.get("INFRALENS_ALLOW_NO_AUTH") != "1":
+            raise SystemExit("Refusing to serve HTTP without INFRALENS_API_TOKEN "
+                             "(set INFRALENS_ALLOW_NO_AUTH=1 for local testing only).")
+        return app
+    return BearerAuth(app, token)
+
+
+def serve(http: bool = False, host: str = "0.0.0.0", port: int = 8080) -> None:
+    if not http:
+        mcp.run()
+        return
+    import uvicorn
+
+    uvicorn.run(http_app(), host=host, port=port, log_level="info")

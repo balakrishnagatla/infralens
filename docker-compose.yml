@@ -1,0 +1,40 @@
+# Zero-cloud demo: a simulated AWS account (moto server), seeded with waste + an incident,
+# and the infralens MCP server scanning it.
+#
+#   docker compose up --build
+#   curl localhost:8080/healthz
+#   docker compose run --rm infralens scan        # Markdown report in your terminal
+services:
+  fake-aws:
+    image: motoserver/moto:5.1.16
+    ports: ["5000:5000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/moto-api/')"]
+      interval: 3s
+      retries: 20
+
+  seed:
+    build: .
+    entrypoint: ["python", "/app/demo/seed_aws.py"]
+    environment: &aws
+      AWS_ENDPOINT_URL: http://fake-aws:5000
+      AWS_ACCESS_KEY_ID: demo
+      AWS_SECRET_ACCESS_KEY: demo
+      AWS_DEFAULT_REGION: us-east-1
+    volumes: ["./demo:/app/demo:ro"]
+    depends_on:
+      fake-aws: { condition: service_healthy }
+
+  infralens:
+    build: .
+    environment:
+      <<: *aws
+      INFRALENS_POLICY: /app/demo/infralens.demo.yaml
+      INFRALENS_API_TOKEN: ${INFRALENS_API_TOKEN:-change-me-local-demo}
+    volumes: ["./demo:/app/demo:ro", "infralens-data:/data"]
+    ports: ["8080:8080"]
+    depends_on:
+      seed: { condition: service_completed_successfully }
+
+volumes:
+  infralens-data:

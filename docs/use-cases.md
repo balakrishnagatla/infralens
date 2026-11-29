@@ -1,0 +1,30 @@
+# Use cases
+
+## 1. The 2 AM incident: "what changed?"
+**Before:** an alarm fires, and the on-call engineer opens the console, CloudWatch, CloudTrail and the CI history,
+then pastes errors into a chatbot that can't see any of it. That takes 30–45 minutes to a first hypothesis.
+**With infralens:** *"Why is payment-api failing?"* The AI calls `find_incidents`, which already carries the
+error spike, sample log lines (secrets masked) and the deploy that happened 6 minutes earlier, then
+`search_logs` to confirm. First hypothesis in under 2 minutes, with evidence.
+
+## 2. The Monday-morning money leak report
+Watch mode runs before anyone wakes up and opens one GitHub Issue: *"3 new, 2 fixed since yesterday; $533/mo
+of waste; payment-api error spike after deploy :149."* Because findings are deduplicated and tracked, the
+report shows only what changed, so people keep reading it.
+
+## 3. FinOps without a FinOps team
+*"Where are we wasting money? Group it by team."* `find_waste` returns totals by team from tags, each with
+the exact command to fix it. Unowned resources are surfaced as hygiene findings so they stop being invisible.
+
+## 4. Early warning before it's an incident
+Capacity trends ("orders-db runs out of storage in ~5 days") and error-rate drift appear in the daily
+report *before* the alarm threshold is crossed. That's the shift from reactive to proactive.
+
+## 5. One standard, any model, any cloud
+Security wants Claude, the data team uses ChatGPT, and the air-gapped environment runs Llama on Ollama.
+They all use the same MCP server, the same read-only IAM role and the same audit log. Adding Azure or GCP
+means adding a plugin, not a new tool.
+
+## 6. Proving the platform's value
+`savings_report` turns the work into a number leadership understands: realised monthly and annual savings
+from waste that was actually removed, plus incidents caught.

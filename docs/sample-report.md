@@ -1,0 +1,52 @@
+# infralens daily cloud health report: 2026-11-29 15:34 UTC
+
+**Clouds scanned:** mock · **Incidents:** 3 · **Waste:** $533.00/mo ($6,396/yr) in 5 resources · **Hygiene:** 2 · **New since last scan:** 10 · **Fixed since last scan:** 0
+
+## 🚨 Incidents and early warnings
+
+### 🔴 payment-api errors up 14.2x in the last 60 min `NEW`
+- **Where:** mock / acme-prod / us-east-1 · `/ecs/payment-api` · owner: payments / maria
+- Log: `ERROR psycopg2.OperationalError: connection pool exhausted (max=20)`
+- Log: `ERROR POST /v1/charge 503 upstream timeout after 30000ms`
+- Log: `ERROR ***REDACTED*** host=orders-db.internal timeout`
+- **Likely cause:** `UpdateService` on `ecs/prod/payment-api (task def :148 -> :149)` by `role/github-actions-deployer`, 4.0 min before it started ⬅ same service
+- **Likely cause:** `RegisterTaskDefinition` on `payment-api:149 (env DB_POOL_MAX 50 -> 20)` by `role/github-actions-deployer`, 6.0 min before it started ⬅ same service
+- **Suggested next step:** Check DB connection pool settings changed in the latest deploy; consider rollback of payment-api.
+- id: `fnd_8d546627c31f`
+
+### 🟠 Alarm payment-api-5xx-rate is in ALARM `NEW`
+- **Where:** mock / acme-prod / us-east-1 · `payment-api-5xx-rate` · owner: payments
+- **Likely cause:** `UpdateService` on `ecs/prod/payment-api (task def :148 -> :149)` by `role/github-actions-deployer`, 10.0 min before it started ⬅ same service
+- **Likely cause:** `RegisterTaskDefinition` on `payment-api:149 (env DB_POOL_MAX 50 -> 20)` by `role/github-actions-deployer`, 12.0 min before it started ⬅ same service
+- **Suggested next step:** Correlates with the log error spike; same root cause likely.
+- id: `fnd_290e10d7d383`
+
+### 🟡 orders-db free storage will run out in ~5 days `NEW`
+- **Where:** mock / acme-prod / us-east-1 · `orders-db` · owner: orders / li
+- **Suggested next step:** Enable storage autoscaling or increase allocated storage before Friday.
+- id: `fnd_12eeca28f99a`
+
+## 💸 Waste: money spent on nothing
+
+| | Resource | What | $/mo | Owner | Suggested fix |
+|---|---|---|---:|---|---|
+| 🟠 🆕 | `i-0f9e8d7c6b5a40002` (mock/us-east-1) | m5.2xlarge averaging 1.2% CPU over 7 days | 280.32 | ml / sam | Stop it, or right-size to t3.large (saves ~$220/mo). |
+| 🟠 🆕 | `db-staging-orders-old` (mock/us-east-1) | RDS db.m5.large with 0 connections for 7 days | 147.83 | orders | Take a final snapshot and delete the instance. |
+| 🟡 🆕 | `vol-0a1b2c3d4e5f60001` (mock/us-east-1) | 500 GiB gp2 volume unattached for 63 days | 50.00 | data / priya | Snapshot if needed, then delete: aws ec2 delete-volume --volume-id vol-0a1b2c3d4e5f60001 |
+| ⚪ 🆕 | `snap-0aa11bb22cc330005` (mock/us-east-1) | 1 TiB snapshot is 412 days old | 51.20 | platform / alex | Confirm retention requirement; archive to snapshot archive tier or delete. |
+| ⚪ 🆕 | `eipalloc-0123456789abc0004` (mock/us-east-1) | Elastic IP 3.91.24.17 not attached to anything | 3.65 | **unowned** | Release: aws ec2 release-address --allocation-id eipalloc-0123456789abc0004 |
+| | | **Total** | **533.00** | | |
+
+## 🏷️ Hygiene (2 resources missing ownership tags)
+
+- `db-staging-orders-old` (mock): missing owner
+- `eipalloc-0123456789abc0004` (mock): missing owner, team, env
+
+## 📈 Impact so far
+
+- Realised savings: **$0.00/mo** ($0/yr) from 0 fixed resources
+- Waste still open: $533.00/mo
+- Incidents detected: 3 · Scans run: 1
+
+---
+_infralens is read-only: it never changes your cloud. Costs are list-price estimates._
