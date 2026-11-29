@@ -6,7 +6,7 @@
 #   docker compose run --rm infralens scan        # Markdown report in your terminal
 services:
   fake-aws:
-    image: motoserver/moto:5.1.16
+    image: motoserver/moto:latest
     ports: ["5000:5000"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/moto-api/')"]
