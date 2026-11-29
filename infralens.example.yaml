@@ -1,5 +1,5 @@
 # infralens policy: copy to infralens.yaml and tune. Every key is optional.
-providers: [aws]               # mock | aws | azure (more via plugins)
+providers: [aws]               # mock | aws | azure | kubernetes (more via plugins)
 regions: [us-east-1, us-west-2]
 
 # Findings on resources with these tag values are ignored entirely.
