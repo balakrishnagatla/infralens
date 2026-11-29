@@ -1,5 +1,6 @@
 import json
 import os
+from pathlib import Path
 
 from infralens.engine import Engine
 from infralens.models import Category, Finding
@@ -129,5 +130,5 @@ def test_audit_log_written():
         return x
 
     f(x=2)
-    lines = open(os.environ["INFRALENS_AUDIT_LOG"]).read().splitlines()
+    lines = Path(os.environ["INFRALENS_AUDIT_LOG"]).read_text().splitlines()
     assert json.loads(lines[-1])["tool"] == "t"

@@ -50,7 +50,7 @@ jobs:
         dir: [deploy/aws, demo/sandbox-tofu]
     steps:
       - uses: actions/checkout@v7
-      - uses: opentofu/setup-opentofu@v2
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4  # v2.0.2
       - run: tofu fmt -check -recursive
         working-directory: ${{ matrix.dir }}
       - run: tofu init -backend=false -input=false && tofu validate
