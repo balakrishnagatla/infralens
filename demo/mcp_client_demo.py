@@ -33,7 +33,7 @@ async def main(url: str, token: str) -> None:
                 print(f"     log: {m}")
         for f in scan["savings"]:
             print(f"  COST SAVINGS OPPORTUNITY ${f['est_monthly_cost_usd']:>7.2f}/mo  {f['title']}  "
-                  f"(owner: {f.get('owner') or 'owner needed'})")
+                  f"({'owner: ' + f['owner'] if f.get('owner') else 'owner needed'})")
 
         logs = payload(await c.call_tool("search_logs", {"query": "pool exhausted", "source": "/ecs/payment-api"}))
         print(f"\nsearch_logs('pool exhausted') -> {logs['count']} lines, e.g. {logs['lines'][0]['message']!r}")

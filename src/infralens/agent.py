@@ -48,8 +48,10 @@ def ai_summary(r: ScanResult, model: str) -> str | None:
 
 
 def _post(url: str, body: dict, headers: dict) -> int:
+    if not url.startswith("https://"):
+        raise ValueError("refusing to publish to a non-HTTPS URL")
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 - fixed https endpoints
+    with urllib.request.urlopen(req, timeout=30) as resp:  # https-only (checked above)  # nosec B310
         return resp.status
 
 
