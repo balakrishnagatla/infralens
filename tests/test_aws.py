@@ -147,3 +147,37 @@ def test_aws_resolution_tracks_savings(aws):
     r = e.scan()
     assert len(r.resolved_ids) >= 2
     assert e.store.savings()["realised_monthly_savings_usd"] >= 16.0 + 3.65
+
+
+def test_cloudtrail_noise_filtered_and_resource_names_extracted(aws):
+    """Regression from the first real-account run: CloudShell heartbeats were reported as 'likely causes'
+    and PutMetricAlarm (no Resources field) could not be matched to its alarm."""
+    import json as _json
+
+    now = datetime.now(timezone.utc)
+
+    def ev(name, source, minutes_ago, params=None, resources=None, arn="arn:aws:sts::1:assumed-role/SSO_Admin/bala"):
+        detail = {"eventSource": source, "requestParameters": params or {}, "userIdentity": {"arn": arn}}
+        return {"EventName": name, "EventSource": source, "EventTime": now - timedelta(minutes=minutes_ago),
+                "Username": "8458b4e8-9001", "Resources": resources or [], "CloudTrailEvent": _json.dumps(detail)}
+
+    events = [
+        ev("SendHeartBeat", "cloudshell.amazonaws.com", 1),
+        ev("SendHeartBeat", "cloudshell.amazonaws.com", 2),
+        ev("PutMetricAlarm", "monitoring.amazonaws.com", 6, {"alarmName": "demo-payment-api-errors-critical"}),
+        ev("CreateLogGroup", "logs.amazonaws.com", 6, {"logGroupName": "/demo/payment-api"}),
+        ev("CreateVolume", "ec2.amazonaws.com", 6, resources=[{"ResourceName": "vol-123"}]),
+    ]
+
+    class FakeCT:
+        def get_paginator(self, _):
+            return type("P", (), {"paginate": lambda self, **kw: [{"Events": events}]})()
+
+    _, prov = make_engine(aws)
+    prov._account = "123456789012"
+    real_client = prov._client
+    prov._client = lambda svc, region: FakeCT() if svc == "cloudtrail" else real_client(svc, region)
+    changes = prov.recent_changes(now - timedelta(hours=1))
+    assert [c.action for c in changes] == ["PutMetricAlarm", "CreateLogGroup", "CreateVolume"]
+    assert changes[0].resource == "demo-payment-api-errors-critical" and changes[0].actor == "bala"
+    assert changes[1].resource == "/demo/payment-api"

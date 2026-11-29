@@ -5,6 +5,7 @@ Works against real AWS, LocalStack (set AWS_ENDPOINT_URL) and moto (tests).
 
 from __future__ import annotations
 
+import json
 import os
 from datetime import datetime, timedelta
 from typing import Any
@@ -25,6 +26,43 @@ def _age_days(dt: datetime | None, now: datetime) -> float:
         from datetime import timezone
         dt = dt.replace(tzinfo=timezone.utc)
     return (now - dt).total_seconds() / 86400
+
+
+
+# CloudTrail write events that are background housekeeping, not changes to the user's infrastructure.
+NOISE_EVENT_SOURCES = {
+    "cloudshell.amazonaws.com", "signin.amazonaws.com", "sts.amazonaws.com", "sso.amazonaws.com",
+    "notifications.amazonaws.com", "health.amazonaws.com", "q.amazonaws.com", "freetier.amazonaws.com",
+    "billingconsole.amazonaws.com", "ce.amazonaws.com", "resource-explorer-2.amazonaws.com",
+}
+NOISE_EVENT_NAMES = {"SendHeartBeat", "CreateSession", "ConsoleLogin", "AssumeRole", "GetRoleCredentials"}
+_NAME_KEYS = ("Name", "Names", "Id", "Ids", "Identifier", "Arn")
+
+
+def _event_detail(event: dict) -> dict:
+    try:
+        return json.loads(event.get("CloudTrailEvent") or "{}")
+    except ValueError:
+        return {}
+
+
+def _request_names(detail: dict) -> list[str]:
+    """Resource names from requestParameters (e.g. alarmName, logGroupName, volumeId) when Resources is empty."""
+    params = detail.get("requestParameters") or {}
+    names: list[str] = []
+    for key, val in params.items() if isinstance(params, dict) else []:
+        if not key.endswith(_NAME_KEYS):
+            continue
+        vals = val if isinstance(val, list) else [val]
+        names += [str(v) for v in vals if isinstance(v, (str, int))]
+    return names[:3]
+
+
+def _actor(event: dict, detail: dict) -> str:
+    arn = (detail.get("userIdentity") or {}).get("arn", "")
+    if arn:
+        return arn.rsplit("/", 1)[-1] if "/" in arn else arn.rsplit(":", 1)[-1]
+    return event.get("Username", "unknown")
 
 
 class AWSProvider(Provider):
@@ -309,7 +347,8 @@ class AWSProvider(Provider):
             ratio = recent_rate / base_rate if base_rate > 0 else float("inf") if recent else 0
             if recent < ip.min_errors or ratio < ip.error_spike_ratio:
                 continue
-            ratio_txt = "new (no errors in baseline)" if ratio == float("inf") else f"{ratio:.1f}x"
+            ratio_txt = (f"new: none in the previous {ip.log_baseline_hours}h" if ratio == float("inf")
+                         else f"{ratio:.1f}x baseline")
             out.append(self._f(
                 region, category=Category.INCIDENT, check="log_error_spike", resource_type="log_group",
                 resource_id=g, title=f"{g}: {recent} errors in last {ip.log_window_minutes} min ({ratio_txt})",
@@ -327,6 +366,7 @@ class AWSProvider(Provider):
     # -- changes -------------------------------------------------------------
     def recent_changes(self, since: datetime) -> list[Change]:
         out: list[Change] = []
+        noise_sources = NOISE_EVENT_SOURCES | set(self.options.get("ignore_change_sources") or [])
         for region in self.regions:
             ct = self._client("cloudtrail", region)
             try:
@@ -335,10 +375,16 @@ class AWSProvider(Provider):
                     StartTime=since, EndTime=self.now, PaginationConfig={"MaxItems": 200})
                 for page in pages:
                     for e in page.get("Events", []):
-                        res = ", ".join(r.get("ResourceName", "") for r in e.get("Resources", [])[:3])
+                        detail = _event_detail(e)
+                        if (e.get("EventName") in NOISE_EVENT_NAMES
+                                or (e.get("EventSource") or detail.get("eventSource")) in noise_sources):
+                            continue
+                        names = [r.get("ResourceName", "") for r in e.get("Resources", [])[:3]]
+                        names = [n for n in names if n] or _request_names(detail)
                         out.append(Change(cloud="aws", account=self.account, region=region,
-                                          at=e["EventTime"], actor=e.get("Username", "unknown"),
-                                          action=e.get("EventName", ""), resource=res, source="cloudtrail"))
+                                          at=e["EventTime"], actor=_actor(e, detail),
+                                          action=e.get("EventName", ""), resource=", ".join(names),
+                                          source="cloudtrail"))
             except Exception:  # noqa: BLE001
                 continue
         return sorted(out, key=lambda c: c.at, reverse=True)
