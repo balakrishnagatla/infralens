@@ -8,7 +8,7 @@ import threading
 import time
 
 import anyio
-import httpx
+import httpx2 as httpx  # the HTTP client the MCP SDK itself uses
 import pytest
 from mcp.client.client import Client
 from mcp.client.stdio import StdioServerParameters
