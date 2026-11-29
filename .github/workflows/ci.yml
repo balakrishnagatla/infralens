@@ -23,6 +23,26 @@ jobs:
       - run: ruff check src tests demo
       - run: pytest -q
 
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[aws,ai]" bandit pip-audit
+      - name: Bandit (static security analysis)
+        run: bandit -q -r src -ll
+      - name: pip-audit (known vulnerable dependencies)
+        run: pip-audit --skip-editable
+      - name: Trivy (IaC misconfiguration + secrets)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          scan-type: fs
+          scanners: misconfig,secret
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+
   opentofu:
     runs-on: ubuntu-latest
     strategy:
@@ -46,6 +66,13 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install "mcp>=2" anyio
+      - name: Trivy (container image vulnerabilities)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          image-ref: infralens-infralens
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
       - name: Call the MCP server like an AI client would
         run: python demo/mcp_client_demo.py http://localhost:8080/mcp change-me-local-demo
       - if: always()

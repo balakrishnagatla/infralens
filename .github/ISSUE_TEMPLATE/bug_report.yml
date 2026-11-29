@@ -1,0 +1,14 @@
+name: Bug report
+description: Something isn't working as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes: { label: What happened?, description: Include the command and output (remove any secrets). }
+    validations: { required: true }
+  - type: textarea
+    id: expected
+    attributes: { label: What did you expect? }
+  - type: input
+    id: version
+    attributes: { label: infralens version / cloud / MCP client, placeholder: "0.1.0 · aws · Claude Desktop" }

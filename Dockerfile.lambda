@@ -3,4 +3,6 @@ FROM public.ecr.aws/lambda/python:3.12
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
 RUN pip install ".[aws,ai]" --target "${LAMBDA_TASK_ROOT}"
+# Lambda already runs functions as an unprivileged user; this makes it explicit for scanners and local runs.
+USER 1000
 CMD ["infralens.lambda_handler.handler"]

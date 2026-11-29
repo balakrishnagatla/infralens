@@ -1,0 +1,7 @@
+# Accepted risks, reviewed 2026-11-29. Re-review when the data stored changes.
+#
+# AWS-0132: the S3 state bucket uses SSE-S3 (AES-256) instead of a customer-managed KMS key.
+# It holds only discovery metadata and the audit log, never credentials, so a CMK would add cost
+# without meaningful protection. Public access is fully blocked.
+AVD-AWS-0132
+AWS-0132

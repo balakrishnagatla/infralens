@@ -10,4 +10,4 @@ USER infralens
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s CMD python -c "import urllib.request,sys; urllib.request.urlopen('http://127.0.0.1:8080/healthz')" || exit 1
 ENTRYPOINT ["infralens"]
-CMD ["serve", "--http", "--port", "8080"]
+CMD ["serve", "--http", "--host", "0.0.0.0", "--port", "8080"]

@@ -1,5 +1,11 @@
 # infralens
 
+[![ci](https://github.com/balakrishnagatla/infralens/actions/workflows/ci.yml/badge.svg)](https://github.com/balakrishnagatla/infralens/actions/workflows/ci.yml)
+[![codeql](https://github.com/balakrishnagatla/infralens/actions/workflows/codeql.yml/badge.svg)](https://github.com/balakrishnagatla/infralens/actions/workflows/codeql.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![python](https://img.shields.io/badge/python-3.11%20|%203.12%20|%203.13-blue)
+![MCP](https://img.shields.io/badge/MCP-stdio%20%2B%20streamable%20HTTP-14b8a6)
+
 **Discover cloud cost savings and catch reliability issues early, across any cloud, through any AI.**
 
 infralens is an open-source, vendor-neutral platform layer. You plug clouds in on one side
@@ -7,16 +13,7 @@ infralens is an open-source, vendor-neutral platform layer. You plug clouds in o
 Ollama), speaking the open [Model Context Protocol](https://modelcontextprotocol.io). It is
 **read-only by design**: it discovers and explains, and a human takes the suggested action.
 
-```
- any cloud                      infralens                                    any AI
-┌───────────┐   ┌──────────────────────────────────────────────┐   ┌──────────────────────┐
-│ AWS       │   │ provider plugins → one Finding schema        │   │ Claude (Desktop/Code)│
-│ Azure β   │──►│ policy-as-code · ownership · correlation     │──►│ ChatGPT (Dev Mode)   │
-│ mock      │   │ lifecycle + dedupe · cost savings tracking   │MCP│ Cursor / VS Code     │
-│ GCP, k8s… │   │ secret masking · audit log · read-only IAM   │   │ Ollama (via ollmcp)  │
-└───────────┘   └──────────────────────────────────────────────┘   └──────────────────────┘
-                    ▲ Ask mode: chat with your cloud     ▲ Watch mode: daily scan → GitHub Issue / Slack
-```
+![infralens architecture: any cloud → infralens → any AI over MCP](docs/images/architecture.png)
 
 ## Why
 
@@ -39,7 +36,18 @@ structured, read-only eyes, and a standard so the same tools work on every cloud
 | 🏷️ **Ownership gaps** | Resources that need ownership tags (`owner`, `team`, `env`) so discoveries reach the right team |
 | 📈 **Proof of value** | Every finding has a stable ID and lifecycle (new → open → acknowledged/suppressed → resolved). Resolved cost savings opportunities are counted as **realised savings** |
 
-Example (from the built-in mock environment, see [`docs/sample-report.md`](docs/sample-report.md)):
+### See it run
+
+An AI client calling the MCP server against a simulated AWS account (`docker compose up`, no cloud needed):
+
+![MCP scan output: cost savings opportunities and reliability alerts](docs/images/mcp-scan.png)
+
+The daily discoveries report (built-in demo scenario). Note the **likely cause** pinned to the deploy that
+changed `DB_POOL_MAX`, and the masked password in the log line:
+
+![Daily discoveries report](docs/images/daily-discoveries.png)
+
+In short (from [`docs/sample-report.md`](docs/sample-report.md)):
 
 > 🔴 **payment-api errors up 14.2x in the last 60 min**
 > Log: `ERROR psycopg2.OperationalError: connection pool exhausted (max=20)`
@@ -151,7 +159,10 @@ window, required tags, and tag-based ignore rules (`env: sandbox` is ignored by 
 - **Secrets never reach the AI.** Passwords, tokens, keys, JWTs and connection strings are masked in
   evidence, logs and LLM prompts.
 - **Everything is audited.** Every tool call is logged as JSON lines (`~/.infralens/audit.jsonl`).
-- **HTTP refuses to start without a token.** The bearer token is compared in constant time.
+- **HTTP refuses to start without a token.** The bearer token is compared in constant time, and the server binds
+  to `127.0.0.1` unless you ask for more (containers pass `--host 0.0.0.0`).
+- **Supply chain.** CodeQL, Bandit, pip-audit and Trivy run on every PR, and Dependabot keeps dependencies current.
+  See [SECURITY.md](SECURITY.md) for private vulnerability reporting.
 - **One broken cloud never breaks the scan.** Errors are reported per provider.
 
 ## Add a cloud (contributions welcome)

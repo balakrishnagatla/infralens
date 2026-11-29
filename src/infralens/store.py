@@ -78,9 +78,9 @@ class Store:
                 )
         resolved_ids: list[str] = []
         if scanned_clouds:
-            q = ",".join("?" * len(scanned_clouds))
+            q = ",".join("?" * len(scanned_clouds))  # only "?" placeholders; values are bound below
             rows = self.db.execute(
-                f"SELECT id FROM findings WHERE status != ? AND cloud IN ({q})",
+                f"SELECT id FROM findings WHERE status != ? AND cloud IN ({q})",  # nosec B608
                 (Status.RESOLVED.value, *scanned_clouds),
             ).fetchall()
             for r in rows:

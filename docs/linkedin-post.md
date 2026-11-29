@@ -1,38 +1,36 @@
-# LinkedIn launch post (draft)
+# LinkedIn launch post
 
-Fill in the [brackets] with your own numbers once you've run it on a real account. Real numbers beat demo numbers.
+Image: `docs/images/linkedin-hero.png` (1200×1200). Numbers come from the docker-compose demo
+(simulated AWS account). Swap in numbers from your own account when you have them.
 
 ---
+
+I've open-sourced infralens: a way to let any AI agent look after any cloud, safely. 👇
 
 Every platform team has two opportunities hiding in plain sight:
 💰 cloud cost savings waiting to be captured
 🛡️ reliability issues you could catch before customers notice
 
-So I built **infralens**, an open-source platform layer that lets *any* AI agent discover both, on *any* cloud. It's read-only by design.
-
-🔌 **Any cloud on one side:** AWS today, Azure in beta, GCP/Kubernetes as plugins
-🤖 **Any AI on the other:** Claude, ChatGPT, Cursor, or a local Llama via Ollama, all over the open Model Context Protocol (MCP)
+infralens is a vendor-neutral platform layer:
+🔌 Any cloud on one side: AWS today, Azure in beta, GCP and Kubernetes next
+🤖 Any AI on the other: Claude, ChatGPT, Cursor or a local model via Ollama, all over the open Model Context Protocol (MCP)
 
 What it does:
-→ Discovers cost savings opportunities (idle VMs, unattached disks, zero-connection databases, unused IPs, old snapshots), each with an owner, a $/month estimate and a ready-to-run action
-→ Raises reliability alerts on log error spikes and firing alarms, then answers the question that matters at 2 AM: **"what changed right before this?"** (it correlates incidents with deploys from CloudTrail)
-→ Runs every morning on its own and shares one discoveries report: what's new, what got resolved, how much we've saved
+→ Discovers cost savings opportunities (idle VMs, unattached disks, quiet databases, unused IPs), each with an owner, a $/month estimate and a ready-to-run action
+→ Raises reliability alerts on error spikes and alarms, and answers the 2 AM question: "what changed right before this?"
+→ Shares a daily discoveries report: what's new, what got resolved, and the cost savings captured
 
-On the demo environment it discovered $533/mo in cost savings and traced a payment-api outage to a deploy that cut the DB pool from 50 to 20, 6 minutes before errors started. [On my own account: $___/mo across ___ resources.]
+On the demo account it surfaced $489.80/month in cost savings, 2 reliability alerts and 3 ownership gaps in seconds.
 
-The part I care most about as a platform engineer is guardrails. AI touching infrastructure needs them:
-✅ least-privilege, read-only IAM
+The part I care most about as a platform engineer is guardrails, because AI touching infrastructure needs them:
+✅ read-only, least-privilege IAM
 ✅ secrets masked before anything reaches a model
-✅ every AI tool call written to an audit log
-✅ it suggests fixes; humans apply them
+✅ every AI action written to an audit log
+✅ it suggests; humans decide
 
-Built with Python, MCP, OpenTofu (App Runner + Lambda + EventBridge), Docker and GitHub Actions. You can try it in 30 seconds with no cloud account.
+Built with Python, MCP, OpenTofu (App Runner, Lambda, EventBridge), Docker and GitHub Actions with CodeQL, Trivy, Bandit and pip-audit. Try it in 30 seconds with no cloud account: docker compose up.
 
-⭐ Repo: [github.com/<you>/infralens]
-Contributors welcome; a GCP or Kubernetes provider is a great first PR.
+⭐ github.com/balakrishnagatla/infralens
+Contributions welcome: a GCP or Kubernetes provider is a great first PR.
 
 #PlatformEngineering #MCP #AIAgents #FinOps #SRE #AWS #OpenSource #DevOps
-
----
-
-**Attach:** (1) a screenshot of Claude answering "Why is payment-api failing?", (2) the daily report as a GitHub Issue, (3) the architecture diagram from the README.

@@ -7,7 +7,7 @@
 services:
   fake-aws:
     image: motoserver/moto:latest
-    ports: ["5000:5000"]
+    ports: ["127.0.0.1:5000:5000"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/moto-api/')"]
       interval: 3s
@@ -32,7 +32,7 @@ services:
       INFRALENS_POLICY: /app/demo/infralens.demo.yaml
       INFRALENS_API_TOKEN: ${INFRALENS_API_TOKEN:-change-me-local-demo}
     volumes: ["./demo:/app/demo:ro", "infralens-data:/data"]
-    ports: ["8080:8080"]
+    ports: ["127.0.0.1:8080:8080"]          # local machine only
     depends_on:
       seed: { condition: service_completed_successfully }
 

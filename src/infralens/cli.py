@@ -43,7 +43,8 @@ def main(argv: list[str] | None = None) -> int:
 
     v = sub.add_parser("serve", help="run the MCP server")
     v.add_argument("--http", action="store_true", help="Streamable HTTP instead of stdio")
-    v.add_argument("--host", default="0.0.0.0")
+    v.add_argument("--host", default=os.environ.get("INFRALENS_HOST", "127.0.0.1"),
+                   help="bind address (default 127.0.0.1; containers pass 0.0.0.0)")
     v.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8080)))
 
     sub.add_parser("savings", help="show cost savings captured and still available")

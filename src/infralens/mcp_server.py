@@ -217,7 +217,7 @@ class BearerAuth:
 _health_registered = False
 
 
-def http_app():
+def http_app(bind_host: str = "127.0.0.1"):
     global _health_registered
     from starlette.responses import JSONResponse
 
@@ -229,7 +229,8 @@ def http_app():
         _health_registered = True
 
     try:
-        app = mcp.streamable_http_app(host="0.0.0.0")
+        # Bound to all interfaces only inside containers; the bearer token guards every request.
+        app = mcp.streamable_http_app(host=bind_host)
     except TypeError:  # pragma: no cover - SDK v1
         app = mcp.streamable_http_app()
     token = os.environ.get("INFRALENS_API_TOKEN", "")
@@ -241,10 +242,10 @@ def http_app():
     return BearerAuth(app, token)
 
 
-def serve(http: bool = False, host: str = "0.0.0.0", port: int = 8080) -> None:
+def serve(http: bool = False, host: str = "127.0.0.1", port: int = 8080) -> None:
     if not http:
         mcp.run()
         return
     import uvicorn
 
-    uvicorn.run(http_app(), host=host, port=port, log_level="info")
+    uvicorn.run(http_app(host), host=host, port=port, log_level="info")

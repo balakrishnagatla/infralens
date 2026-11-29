@@ -28,7 +28,7 @@ data "aws_caller_identity" "me" {}
 # ---------------------------------------------------------------- images & state
 resource "aws_ecr_repository" "server" {
   name                 = "${local.name}-server"
-  image_tag_mutability = "MUTABLE"
+  image_tag_mutability = "IMMUTABLE"
   force_delete         = true
   image_scanning_configuration { scan_on_push = true }
   tags = local.tags
@@ -36,7 +36,7 @@ resource "aws_ecr_repository" "server" {
 
 resource "aws_ecr_repository" "agent" {
   name                 = "${local.name}-agent"
-  image_tag_mutability = "MUTABLE"
+  image_tag_mutability = "IMMUTABLE"
   force_delete         = true
   image_scanning_configuration { scan_on_push = true }
   tags = local.tags

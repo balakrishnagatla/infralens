@@ -6,6 +6,7 @@ State (finding lifecycle + savings) is persisted to S3 between runs via INFRALEN
 from __future__ import annotations
 
 import os
+import tempfile
 
 from .agent import run_daily
 from .engine import Engine
@@ -39,8 +40,9 @@ def _export_secrets() -> None:
 
 def handler(event, context):  # noqa: ARG001
     _export_secrets()
-    db = "/tmp/infralens-state.db"
-    os.environ.setdefault("INFRALENS_AUDIT_LOG", "/tmp/infralens-audit.jsonl")
+    tmp = tempfile.gettempdir()  # Lambda's only writable location
+    db = os.path.join(tmp, "infralens-state.db")
+    os.environ.setdefault("INFRALENS_AUDIT_LOG", os.path.join(tmp, "infralens-audit.jsonl"))
     uri = os.environ.get("INFRALENS_STATE_S3")
     if uri:
         s3, bucket, key = _s3(uri)

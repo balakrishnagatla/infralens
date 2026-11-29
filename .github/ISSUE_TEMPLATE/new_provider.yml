@@ -1,0 +1,14 @@
+name: New cloud provider or check
+description: Propose a provider (GCP, Kubernetes, ...) or a new discovery check
+labels: [enhancement, provider]
+body:
+  - type: input
+    id: cloud
+    attributes: { label: Cloud / platform, placeholder: GCP }
+    validations: { required: true }
+  - type: textarea
+    id: checks
+    attributes:
+      label: Discoveries it should surface
+      description: Cost savings opportunities, reliability alerts or ownership gaps. Which read-only APIs would it use?
+    validations: { required: true }
