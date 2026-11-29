@@ -149,6 +149,32 @@ def hero(monthly: str, annual: str, alerts: str, gaps: str) -> str:
     return page(body, css, 1200)
 
 
+def social(monthly: str, alerts: str, gaps: str) -> str:
+    body = f"""
+<div class="tag">Open source · MCP server · Platform engineering</div>
+<h1>infralens</h1>
+<p class="sub">Discover <b>cloud cost savings</b> and catch <b>reliability issues early</b>,<br>
+across any cloud, through any AI.</p>
+<div class="row">
+  <div class="s"><div class="n">{monthly}</div><div class="l">cost savings / month</div></div>
+  <div class="s"><div class="n">{alerts}</div><div class="l">reliability alerts</div></div>
+  <div class="s"><div class="n">{gaps}</div><div class="l">ownership gaps</div></div>
+</div>
+<div class="flow"><span>AWS · Azure · GCP</span><b>→ infralens →</b><span>Claude · ChatGPT · Cursor · Ollama</span></div>
+<div class="foot">Read-only · secrets masked · audited &nbsp;&nbsp;|&nbsp;&nbsp; <b>github.com/balakrishnagatla/infralens</b></div>"""
+    css = (f"body{{background:radial-gradient(900px 500px at 0% 0%,#16467a,{NAVY});padding:44px 56px;height:640px;"
+           f"display:flex;flex-direction:column;gap:18px}} .tag{{color:{TEAL};font-weight:700;letter-spacing:.12em;"
+           f"text-transform:uppercase;font-size:15px}} h1{{font-size:76px;margin:0;color:#fff;letter-spacing:-.02em;"
+           f"line-height:1}} .sub{{font-size:27px;line-height:1.35;margin:0;color:#cbd5e1}} .sub b{{color:#fff}}"
+           f" .row{{display:flex;gap:16px}} .s{{flex:1;background:rgba(255,255,255,.06);border:1px solid #1e4a80;"
+           f"border-radius:14px;padding:14px 20px}} .n{{font-size:38px;font-weight:800;color:{TEAL}}}"
+           f" .s:nth-child(2) .n{{color:{AMBER}}} .s:nth-child(3) .n{{color:#93c5fd}} .l{{font-size:17px}}"
+           f" .flow{{display:flex;gap:14px;align-items:center;font-size:19px}} .flow span{{background:#12305a;"
+           f"border:1px solid #1e4a80;border-radius:10px;padding:8px 14px}} .flow b{{color:{TEAL};font-size:21px}}"
+           f" .foot{{margin-top:auto;font-size:16px;color:#94a3b8}} .foot b{{color:#fff}}")
+    return page(body, css, 1280)
+
+
 def shoot(pw, html_doc: str, name: str, width: int, height: int | None = None) -> None:
     exe = shutil.which("google-chrome") or shutil.which("chromium") or os.environ.get("CHROME")
     browser = pw.chromium.launch(executable_path=exe) if exe else pw.chromium.launch()
@@ -171,3 +197,4 @@ if __name__ == "__main__":
         shoot(pw, terminal("\n".join(client.splitlines()[:16])), "mcp-scan.png", 1240)
         shoot(pw, report(rep), "daily-discoveries.png", 1240)
         shoot(pw, hero(monthly, annual, alerts, gaps), "linkedin-hero.png", 1200, 1200)
+        shoot(pw, social(monthly, alerts, gaps), "social-preview.png", 1280, 640)
