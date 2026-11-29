@@ -128,7 +128,12 @@ class KubernetesProvider(Provider):
             waiting = getattr(cs.state, "waiting", None) if cs.state else None
             last = getattr(cs.last_state, "terminated", None) if cs.last_state else None
             oom = last is not None and last.reason == "OOMKilled"
-            if waiting is not None and waiting.reason == "CrashLoopBackOff" and not oom:
+            # A crash loop is repeated failing exits. The state flips between waiting(CrashLoopBackOff),
+            # running and terminated, and newer kubelets back off faster, so don't rely on one snapshot.
+            failing = (last is not None and (getattr(last, "exit_code", 0) or 0) != 0
+                       and cs.restart_count >= int(self.options.get("crash_restarts", 3)))
+            backoff = waiting is not None and waiting.reason == "CrashLoopBackOff"
+            if (backoff or failing) and not oom:
                 out.append(self._f(
                     ns, category=Category.INCIDENT, check="crash_loop", resource_type="pod",
                     resource_id=f"{ns}/{name}", severity=Severity.CRITICAL if cs.restart_count >= 5 else Severity.HIGH,
