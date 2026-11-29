@@ -9,7 +9,7 @@
 **Discover cloud cost savings and catch reliability issues early, across any cloud, through any AI.**
 
 infralens is an open-source, vendor-neutral platform layer. You plug clouds in on one side
-(AWS, Azure, more via plugins) and AI clients on the other (Claude, ChatGPT, Cursor, local models via
+(AWS, Azure, Kubernetes, more via plugins) and AI clients on the other (Claude, ChatGPT, Cursor, local models via
 Ollama), speaking the open [Model Context Protocol](https://modelcontextprotocol.io). It is
 **read-only by design**: it discovers and explains, and a human takes the suggested action.
 
@@ -33,6 +33,7 @@ structured, read-only eyes, and a standard so the same tools work on every cloud
 |---|---|
 | 💰 **Cost savings opportunities** | Unattached volumes/disks · idle VMs (CPU below threshold over N days) · idle databases (0 connections) · unused public IPs · old snapshots · stopped-but-still-billing instances |
 | 🛡️ **Reliability alerts** | Firing alarms · log error spikes vs. baseline · capacity running out · **"what changed?"**: every incident is correlated with deploys/API writes (CloudTrail, Azure Activity Log) just before it started |
+| ☸️ **Kubernetes** | Reliability alerts for CrashLoopBackOff, OOMKilled, pods stuck Pending and NotReady nodes, each matched to the Deployment rollout that preceded it · cost savings from unmounted volume claims, Released volumes and LoadBalancers with no ready backends · ownership gaps for workloads missing labels |
 | 🏷️ **Ownership gaps** | Resources that need ownership tags (`owner`, `team`, `env`) so discoveries reach the right team |
 | 📈 **Proof of value** | Every finding has a stable ID and lifecycle (new → open → acknowledged/suppressed → resolved). Resolved cost savings opportunities are counted as **realised savings** |
 
@@ -146,6 +147,26 @@ from Secrets Manager), the daily **Lambda** + **EventBridge Scheduler**, an encr
 Want real findings in a sandbox account? [`demo/sandbox-tofu`](demo/sandbox-tofu) creates a few cheap,
 idle resources to discover (`tofu destroy` when done).
 
+## Kubernetes
+
+```bash
+pip install "infralens-mcp[k8s]"
+kubectl apply -f deploy/kubernetes/rbac.yaml     # read-only ClusterRole (get/list only)
+infralens -p kubernetes scan                      # uses your current kubeconfig context
+```
+
+Try it on a throwaway cluster with the deliberately broken demo:
+
+```bash
+kind create cluster
+kubectl apply -f demo/k8s/broken-shop.yaml && ./demo/k8s/make-it-interesting.sh
+python demo/k8s/verify.py                         # waits for the crash loop and OOM kill, then prints the report
+```
+
+Options (in `infralens.yaml` under `provider_options.kubernetes`): `context`, `namespaces` (allowlist),
+`exclude_namespaces` (default: system namespaces), `pending_minutes`, and `prices` for volume and load-balancer
+estimates.
+
 ## Policy as code
 
 Teams tune behaviour in `infralens.yaml` without touching code (see
@@ -188,7 +209,8 @@ entry point. See [CONTRIBUTING.md](CONTRIBUTING.md).
 - [x] AWS: cost savings opportunities, alarms, log spikes, CloudTrail correlation, ownership gaps
 - [x] Azure (beta): unattached disks, stopped-not-deallocated VMs, unused IPs, alerts, Activity Log
 - [x] MCP over stdio + Streamable HTTP, watch mode, Lambda/GitHub Actions, OpenTofu
-- [ ] GCP provider · Kubernetes provider (idle workloads, crash loops, OOMKills)
+- [x] Kubernetes provider: crash loops, OOMKills, Pending pods, NotReady nodes, rollout correlation, unused volumes, idle load balancers (tested on a real kind cluster in CI, with read-only RBAC)
+- [ ] GCP provider · Kubernetes idle-workload detection from metrics-server
 - [ ] OAuth 2.1 for hosted MCP (in addition to bearer tokens)
 - [ ] Cost Explorer / Azure Cost Management actuals alongside list-price estimates
 - [ ] Azure deploy module (Container Apps + job) · Slack interactive triage
@@ -197,7 +219,7 @@ entry point. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ```bash
 pip install -e ".[aws,dev]"
-pytest -q            # 27 tests: core, AWS (simulated with moto), Azure (SDK fakes), MCP stdio + HTTP, Lambda
+pytest -q            # 35 tests: core, AWS (moto), Azure + Kubernetes (API fakes), MCP stdio + HTTP, Lambda
 ruff check src tests demo
 ```
 

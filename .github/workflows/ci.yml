@@ -43,6 +43,37 @@ jobs:
           severity: HIGH,CRITICAL
           exit-code: "1"
 
+  k8s-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376  # v1.15.2
+        with:
+          cluster_name: infralens
+      - run: pip install -e ".[k8s]"
+      - name: Deploy the deliberately broken demo namespace
+        run: |
+          kubectl apply -f demo/k8s/broken-shop.yaml
+          ./demo/k8s/make-it-interesting.sh
+      - name: Run infralens with the read-only RBAC role only
+        run: |
+          kubectl apply -f deploy/kubernetes/rbac.yaml
+          TOKEN=$(kubectl -n infralens create token infralens --duration=30m)
+          SERVER=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
+          kubectl config view --minify --raw -o jsonpath='{.clusters[0].cluster.certificate-authority-data}' \
+            | base64 -d > /tmp/ca.crt
+          export KUBECONFIG=/tmp/infralens-readonly.kubeconfig
+          kubectl config set-cluster kind --server="$SERVER" --certificate-authority=/tmp/ca.crt --embed-certs=true
+          kubectl config set-credentials infralens --token="$TOKEN"
+          kubectl config set-context ro --cluster=kind --user=infralens && kubectl config use-context ro
+          if kubectl -n shop delete pod --all --dry-run=server 2>/dev/null; then
+            echo "RBAC is not read-only"; exit 1
+          fi
+          python demo/k8s/verify.py
+
   opentofu:
     runs-on: ubuntu-latest
     strategy:

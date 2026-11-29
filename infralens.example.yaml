@@ -35,5 +35,10 @@ provider_options:
     # profile: prod-readonly
     # log_groups: [/ecs/payment-api, /ecs/checkout]   # default: first 25 log groups
     max_log_groups: 25
+  kubernetes:
+    # context: my-cluster              # default: current kubeconfig context (or in-cluster)
+    # namespaces: [shop, payments]     # allowlist; default: everything except system namespaces
+    pending_minutes: 5
+    prices: { pv_gb_month: 0.08, load_balancer_month: 18 }
   azure:
     subscription_id: 00000000-0000-0000-0000-000000000000

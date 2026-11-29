@@ -13,6 +13,7 @@ BUILTIN = {
     "mock": "infralens.providers.mock:MockProvider",
     "aws": "infralens.providers.aws:AWSProvider",
     "azure": "infralens.providers.azure:AzureProvider",
+    "kubernetes": "infralens.providers.kubernetes:KubernetesProvider",
 }
 
 
