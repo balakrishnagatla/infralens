@@ -1,0 +1,39 @@
+# infralens policy: copy to infralens.yaml and tune. Every key is optional.
+providers: [aws]               # mock | aws | azure (more via plugins)
+regions: [us-east-1, us-west-2]
+
+# Findings on resources with these tag values are ignored entirely.
+ignore_tags:
+  env: [sandbox]
+  infralens: [ignore]
+
+# Where ownership lives in your tags (first match wins).
+owner_tag_keys: [owner, Owner, created-by]
+team_tag_keys: [team, Team]
+env_tag_keys: [env, Environment]
+
+waste:
+  idle_cpu_percent: 5          # avg CPU below this...
+  idle_lookback_days: 7        # ...over this many days = idle
+  stopped_instance_days: 14
+  snapshot_max_age_days: 90
+  min_monthly_cost_usd: 1      # don't report pennies
+
+incidents:
+  log_window_minutes: 60
+  log_baseline_hours: 24
+  error_spike_ratio: 3         # recent error rate >= 3x baseline...
+  min_errors: 10               # ...and at least 10 errors = spike
+  change_lookback_hours: 24
+  correlation_minutes: 120     # changes up to 2h before an incident are suspects
+
+hygiene:
+  required_tags: [owner, team, env]
+
+provider_options:
+  aws:
+    # profile: prod-readonly
+    # log_groups: [/ecs/payment-api, /ecs/checkout]   # default: first 25 log groups
+    max_log_groups: 25
+  azure:
+    subscription_id: 00000000-0000-0000-0000-000000000000

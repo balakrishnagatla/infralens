@@ -1,0 +1,9 @@
+# Policy used by the docker-compose demo (simulated AWS account).
+providers: [aws]
+regions: [us-east-1]
+waste:
+  snapshot_max_age_days: 0     # the simulator can't backdate snapshots; real accounts use 90
+  idle_cpu_percent: 5
+incidents:
+  log_window_minutes: 60
+  error_spike_ratio: 3

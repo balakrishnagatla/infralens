@@ -1,0 +1,150 @@
+"""The engine: run providers, apply policy, enrich ownership, correlate, dedupe, track."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+from .models import Category, Change, Finding, ScanResult, Severity, Status, utcnow
+from .policy import Policy
+from .providers import get_provider
+from .providers.base import Provider
+from .safety import mask
+from .store import Store
+
+
+class Engine:
+    def __init__(self, policy: Policy, store: Store | None = None,
+                 providers: dict[str, Provider] | None = None):
+        self.policy = policy
+        self.store = store or Store()
+        self._providers = providers or {}
+
+    def provider(self, name: str) -> Provider:
+        if name not in self._providers:
+            self._providers[name] = get_provider(name, self.policy)
+        return self._providers[name]
+
+    @property
+    def provider_names(self) -> list[str]:
+        return list(self._providers) if self._providers else list(self.policy.providers)
+
+    # -- enrichment ----------------------------------------------------------
+    def _enrich(self, f: Finding) -> Finding:
+        p = self.policy
+        f.owner = f.owner or p.pick(f.tags, p.owner_tag_keys)
+        f.team = f.team or p.pick(f.tags, p.team_tag_keys)
+        f.env = f.env or p.pick(f.tags, p.env_tag_keys)
+        f.evidence = mask(f.evidence)
+        return f
+
+    def _hygiene(self, prov: Provider) -> list[Finding]:
+        required = self.policy.hygiene.required_tags
+        out = []
+        for r in prov.list_resources():
+            if self.policy.is_ignored(r.tags):
+                continue
+            missing = [t for t in required if not r.tags.get(t)]
+            if not missing:
+                continue
+            out.append(Finding(
+                cloud=r.cloud, account=r.account, region=r.region, category=Category.HYGIENE,
+                check="missing_tags", resource_type=r.resource_type, resource_id=r.resource_id,
+                title=f"{r.resource_type} {r.resource_id} is missing tags: {', '.join(missing)}",
+                severity=Severity.LOW, evidence={"missing": missing, "present": sorted(r.tags)},
+                recommendation="Add ownership tags so findings can be routed to a team.", tags=r.tags))
+        return out
+
+    # -- correlation ---------------------------------------------------------
+    def _correlate(self, incidents: list[Finding], changes: list[Change]) -> None:
+        window = timedelta(minutes=self.policy.incidents.correlation_minutes)
+        for inc in incidents:
+            started = inc.evidence.get("started_at") or inc.evidence.get("since")
+            try:
+                t0 = datetime.fromisoformat(str(started)) if started else inc.detected_at
+            except ValueError:
+                t0 = inc.detected_at
+            service = (inc.tags.get("service") or inc.resource_id.rstrip("/").split("/")[-1]).lower()
+            suspects = []
+            for c in changes:
+                at = c.at if c.at.tzinfo else c.at.replace(tzinfo=t0.tzinfo)
+                if t0 - window <= at <= t0 + timedelta(minutes=5):
+                    score = 2 if service and service in (c.resource + c.action).lower() else 1
+                    suspects.append((score, at, c))
+            suspects.sort(key=lambda s: (-s[0], -(s[1].timestamp())))
+            if inc.check == "capacity_forecast":
+                suspects = []  # slow trends aren't caused by a single recent change
+            elif any(s[0] == 2 for s in suspects):
+                suspects = [s for s in suspects if s[0] == 2]
+            else:  # no same-service change: only keep very recent, unrelated changes as weak suspects
+                suspects = [s for s in suspects if t0 - s[1] <= timedelta(minutes=30)]
+            if suspects:
+                inc.evidence["suspected_changes"] = [
+                    {"at": c.at.isoformat(), "actor": c.actor, "action": c.action, "resource": c.resource,
+                     "minutes_before_incident": round((t0 - (c.at if c.at.tzinfo else c.at.replace(
+                         tzinfo=t0.tzinfo))).total_seconds() / 60, 1),
+                     "matches_service": score == 2}
+                    for score, _, c in suspects[:3]]
+
+    # -- main entry points ---------------------------------------------------
+    def scan(self, categories: tuple[str, ...] = ("waste", "incident", "hygiene"),
+             providers: list[str] | None = None) -> ScanResult:
+        started = utcnow()
+        names = providers or self.provider_names
+        findings: list[Finding] = []
+        changes: list[Change] = []
+        errors: list[str] = []
+        since = started - timedelta(hours=self.policy.incidents.change_lookback_hours)
+        for name in names:
+            try:
+                prov = self.provider(name)
+                if "waste" in categories:
+                    findings += [f for f in prov.find_waste()
+                                 if f.est_monthly_cost_usd >= self.policy.waste.min_monthly_cost_usd]
+                incs: list[Finding] = []
+                if "incident" in categories:
+                    incs = prov.find_incidents()
+                    ch = prov.recent_changes(since)
+                    changes += ch
+                    self._correlate(incs, ch)
+                    findings += incs
+                if "hygiene" in categories:
+                    findings += self._hygiene(prov)
+            except Exception as exc:  # noqa: BLE001  one broken cloud must not break the scan
+                errors.append(f"{name}: {type(exc).__name__}: {exc}")
+        findings = [self._enrich(f) for f in findings if not self.policy.is_ignored(f.tags)]
+        suppressed = self.store.suppressed_ids()
+        findings = [f for f in findings if f.id not in suppressed]
+        sev_order = {s: s.rank for s in Severity}
+        findings.sort(key=lambda f: (f.category != Category.INCIDENT, -sev_order[f.severity],
+                                     -f.est_monthly_cost_usd))
+        scanned = [n for n in names if not any(e.startswith(f"{n}:") for e in errors)]
+        cloud_names = sorted({f.cloud for f in findings} | set(scanned))
+        new_ids, resolved_ids = ([], [])
+        if set(categories) == {"waste", "incident", "hygiene"}:
+            new_ids, resolved_ids = self.store.reconcile(findings, cloud_names)
+            self.store.record_scan(len(findings), len(new_ids), len(resolved_ids),
+                                   round(sum(f.est_monthly_cost_usd for f in findings
+                                             if f.category == Category.WASTE), 2))
+        return ScanResult(started_at=started, finished_at=utcnow(), providers=names, findings=findings,
+                          new_ids=new_ids, resolved_ids=resolved_ids,
+                          changes=sorted(changes, key=lambda c: c.at, reverse=True), errors=errors)
+
+    def what_changed(self, hours: int = 24, providers: list[str] | None = None) -> list[Change]:
+        since = utcnow() - timedelta(hours=hours)
+        out: list[Change] = []
+        for name in providers or self.provider_names:
+            out += self.provider(name).recent_changes(since)
+        return sorted(out, key=lambda c: c.at, reverse=True)
+
+    def search_logs(self, query: str, minutes: int = 60, source: str | None = None,
+                    providers: list[str] | None = None) -> list[dict]:
+        out: list[dict] = []
+        for name in providers or self.provider_names:
+            out += [{"cloud": name, **r} for r in self.provider(name).search_logs(query, minutes, source)]
+        return mask(out)
+
+    def acknowledge(self, fid: str, note: str = "") -> bool:
+        return self.store.set_status(fid, Status.ACKNOWLEDGED, note)
+
+    def suppress(self, fid: str, reason: str) -> bool:
+        return self.store.set_status(fid, Status.SUPPRESSED, reason)

@@ -1,0 +1,155 @@
+"""Finding lifecycle + savings tracking, in a single SQLite file.
+
+new -> open -> (acknowledged | suppressed) -> resolved
+A waste finding that disappears between scans is counted as realised savings.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+
+from .models import Category, Finding, Status, utcnow
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS findings (
+  id TEXT PRIMARY KEY,
+  status TEXT NOT NULL,
+  category TEXT NOT NULL,
+  cloud TEXT NOT NULL,
+  title TEXT NOT NULL,
+  est_monthly_cost_usd REAL NOT NULL DEFAULT 0,
+  first_seen TEXT NOT NULL,
+  last_seen TEXT NOT NULL,
+  resolved_at TEXT,
+  note TEXT,
+  payload TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS scans (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at TEXT NOT NULL,
+  findings INTEGER, new INTEGER, resolved INTEGER, monthly_waste_usd REAL
+);
+"""
+
+
+def default_db() -> Path:
+    p = Path(os.environ.get("INFRALENS_DB", Path.home() / ".infralens" / "state.db"))
+    p.parent.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+class Store:
+    def __init__(self, path: str | Path | None = None):
+        self.path = str(path or default_db())
+        self.db = sqlite3.connect(self.path)
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript(SCHEMA)
+
+    # -- scan reconciliation -------------------------------------------------
+    def reconcile(self, findings: list[Finding], scanned_clouds: list[str]) -> tuple[list[str], list[str]]:
+        """Upsert current findings; mark vanished ones resolved. Returns (new_ids, resolved_ids)."""
+        now = utcnow().isoformat()
+        current = {f.id: f for f in findings}
+        new_ids: list[str] = []
+        for fid, f in current.items():
+            row = self.db.execute("SELECT status FROM findings WHERE id=?", (fid,)).fetchone()
+            payload = f.model_dump_json()
+            if row is None:
+                self.db.execute(
+                    "INSERT INTO findings VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                    (fid, Status.NEW.value, f.category.value, f.cloud, f.title,
+                     f.est_monthly_cost_usd, now, now, None, None, payload),
+                )
+                new_ids.append(fid)
+            else:
+                status = row["status"]
+                if status in (Status.NEW.value, Status.RESOLVED.value):
+                    status = Status.OPEN.value if status == Status.NEW.value else Status.NEW.value
+                    if row["status"] == Status.RESOLVED.value:
+                        new_ids.append(fid)  # regression: it came back
+                self.db.execute(
+                    "UPDATE findings SET status=?, last_seen=?, resolved_at=NULL, payload=?, "
+                    "est_monthly_cost_usd=?, title=? WHERE id=?",
+                    (status, now, payload, f.est_monthly_cost_usd, f.title, fid),
+                )
+        resolved_ids: list[str] = []
+        if scanned_clouds:
+            q = ",".join("?" * len(scanned_clouds))
+            rows = self.db.execute(
+                f"SELECT id FROM findings WHERE status != ? AND cloud IN ({q})",
+                (Status.RESOLVED.value, *scanned_clouds),
+            ).fetchall()
+            for r in rows:
+                if r["id"] not in current:
+                    self.db.execute(
+                        "UPDATE findings SET status=?, resolved_at=? WHERE id=?",
+                        (Status.RESOLVED.value, now, r["id"]),
+                    )
+                    resolved_ids.append(r["id"])
+        self.db.commit()
+        return new_ids, resolved_ids
+
+    def record_scan(self, findings: int, new: int, resolved: int, waste: float) -> None:
+        self.db.execute("INSERT INTO scans(at,findings,new,resolved,monthly_waste_usd) VALUES (?,?,?,?,?)",
+                        (utcnow().isoformat(), findings, new, resolved, waste))
+        self.db.commit()
+
+    # -- queries -------------------------------------------------------------
+    def status_of(self, fid: str) -> str | None:
+        row = self.db.execute("SELECT status FROM findings WHERE id=?", (fid,)).fetchone()
+        return row["status"] if row else None
+
+    def list(self, status: str | None = None, category: str | None = None) -> list[dict]:
+        sql, args = "SELECT * FROM findings WHERE 1=1", []
+        if status:
+            sql += " AND status=?"
+            args.append(status)
+        if category:
+            sql += " AND category=?"
+            args.append(category)
+        sql += " ORDER BY est_monthly_cost_usd DESC, last_seen DESC"
+        out = []
+        for r in self.db.execute(sql, args).fetchall():
+            d = json.loads(r["payload"])
+            d.update(status=r["status"], first_seen=r["first_seen"], last_seen=r["last_seen"],
+                     resolved_at=r["resolved_at"], note=r["note"])
+            out.append(d)
+        return out
+
+    def set_status(self, fid: str, status: Status, note: str = "") -> bool:
+        cur = self.db.execute("UPDATE findings SET status=?, note=? WHERE id=?", (status.value, note, fid))
+        self.db.commit()
+        return cur.rowcount > 0
+
+    def suppressed_ids(self) -> set[str]:
+        rows = self.db.execute("SELECT id FROM findings WHERE status=?", (Status.SUPPRESSED.value,))
+        return {r["id"] for r in rows}
+
+    def savings(self) -> dict:
+        """Realised savings = monthly cost of waste findings that got resolved."""
+        rows = self.db.execute(
+            "SELECT est_monthly_cost_usd, resolved_at FROM findings WHERE category=? AND status=?",
+            (Category.WASTE.value, Status.RESOLVED.value),
+        ).fetchall()
+        open_rows = self.db.execute(
+            "SELECT est_monthly_cost_usd FROM findings WHERE category=? AND status IN (?,?,?)",
+            (Category.WASTE.value, Status.NEW.value, Status.OPEN.value, Status.ACKNOWLEDGED.value),
+        ).fetchall()
+        caught = self.db.execute(
+            "SELECT COUNT(*) c FROM findings WHERE category=?", (Category.INCIDENT.value,)
+        ).fetchone()["c"]
+        scans = self.db.execute("SELECT COUNT(*) c FROM scans").fetchone()["c"]
+        realised = round(sum(r["est_monthly_cost_usd"] for r in rows), 2)
+        return {
+            "realised_monthly_savings_usd": realised,
+            "realised_annual_savings_usd": round(realised * 12, 2),
+            "resolved_waste_findings": len(rows),
+            "open_monthly_waste_usd": round(sum(r["est_monthly_cost_usd"] for r in open_rows), 2),
+            "incidents_detected_total": caught,
+            "scans_run": scans,
+            "as_of": datetime.now().isoformat(timespec="seconds"),
+        }

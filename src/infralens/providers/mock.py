@@ -1,0 +1,139 @@
+"""Mock provider: a realistic, credential-free environment for demos, tests and CI.
+
+Scenario: "Acme Shop" on a Monday morning.
+  * Some forgotten resources are quietly burning money.
+  * payment-api started throwing DB connection errors right after a deploy.
+  * A database disk is trending towards full.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+from ..models import Category, Change, Finding, Severity, utcnow
+from .base import Provider
+from .pricing import aws_ebs_monthly, aws_ec2_monthly, aws_rds_monthly
+
+
+class MockProvider(Provider):
+    name = "mock"
+
+    def __init__(self, policy, now: datetime | None = None):
+        super().__init__(policy)
+        self.now = now or utcnow()
+        self.account = self.options.get("account", "acme-prod")
+        self.region = self.options.get("region", "us-east-1")
+
+    def _f(self, **kw) -> Finding:
+        kw.setdefault("cloud", "mock")
+        kw.setdefault("account", self.account)
+        kw.setdefault("region", self.region)
+        return Finding(**kw)
+
+    def find_waste(self) -> list[Finding]:
+        return [
+            self._f(category=Category.WASTE, check="unattached_volume", resource_type="block_volume",
+                    resource_id="vol-0a1b2c3d4e5f60001", severity=Severity.MEDIUM,
+                    title="500 GiB gp2 volume unattached for 63 days",
+                    est_monthly_cost_usd=aws_ebs_monthly(500, "gp2"),
+                    evidence={"size_gb": 500, "type": "gp2", "unattached_days": 63,
+                              "last_attached_to": "i-0legacy-reporting"},
+                    recommendation="Snapshot if needed, then delete: "
+                                   "aws ec2 delete-volume --volume-id vol-0a1b2c3d4e5f60001",
+                    tags={"team": "data", "env": "prod", "owner": "priya"}),
+            self._f(category=Category.WASTE, check="idle_instance", resource_type="vm",
+                    resource_id="i-0f9e8d7c6b5a40002", severity=Severity.HIGH,
+                    title="m5.2xlarge averaging 1.2% CPU over 7 days",
+                    est_monthly_cost_usd=aws_ec2_monthly("m5.2xlarge"),
+                    evidence={"instance_type": "m5.2xlarge", "avg_cpu_7d": 1.2, "max_cpu_7d": 4.8,
+                              "name": "ml-experiment-box"},
+                    recommendation="Stop it, or right-size to t3.large (saves ~$220/mo).",
+                    tags={"Name": "ml-experiment-box", "team": "ml", "env": "dev", "owner": "sam"}),
+            self._f(category=Category.WASTE, check="idle_database", resource_type="database",
+                    resource_id="db-staging-orders-old", severity=Severity.HIGH,
+                    title="RDS db.m5.large with 0 connections for 7 days",
+                    est_monthly_cost_usd=aws_rds_monthly("db.m5.large", 200),
+                    evidence={"instance_class": "db.m5.large", "max_connections_7d": 0, "storage_gb": 200},
+                    recommendation="Take a final snapshot and delete the instance.",
+                    tags={"team": "orders", "env": "staging"}),
+            self._f(category=Category.WASTE, check="unassociated_ip", resource_type="public_ip",
+                    resource_id="eipalloc-0123456789abc0004", severity=Severity.LOW,
+                    title="Elastic IP 3.91.24.17 not attached to anything",
+                    est_monthly_cost_usd=3.65, evidence={"public_ip": "3.91.24.17"},
+                    recommendation="Release: aws ec2 release-address --allocation-id eipalloc-0123456789abc0004",
+                    tags={}),
+            self._f(category=Category.WASTE, check="old_snapshot", resource_type="snapshot",
+                    resource_id="snap-0aa11bb22cc330005", severity=Severity.LOW,
+                    title="1 TiB snapshot is 412 days old",
+                    est_monthly_cost_usd=round(1024 * 0.05, 2),
+                    evidence={"size_gb": 1024, "age_days": 412, "description": "pre-migration-backup"},
+                    recommendation="Confirm retention requirement; archive to snapshot archive tier or delete.",
+                    tags={"team": "platform", "env": "prod", "owner": "alex"}),
+            self._f(category=Category.WASTE, check="stopped_instance", resource_type="vm",
+                    resource_id="i-0sandbox-ignored", severity=Severity.LOW,
+                    title="Sandbox instance stopped 30 days (ignored by policy)",
+                    est_monthly_cost_usd=8.0, evidence={"stopped_days": 30},
+                    tags={"env": "sandbox", "owner": "intern"}),
+        ]
+
+    def find_incidents(self) -> list[Finding]:
+        spike_start = self.now - timedelta(minutes=38)
+        return [
+            self._f(category=Category.INCIDENT, check="log_error_spike", resource_type="log_group",
+                    resource_id="/ecs/payment-api", severity=Severity.CRITICAL,
+                    title="payment-api errors up 14.2x in the last 60 min",
+                    evidence={"recent_errors": 1278, "recent_window_min": 60, "baseline_per_hour": 90,
+                              "ratio": 14.2, "started_at": spike_start.isoformat(),
+                              "top_messages": [
+                                  "ERROR psycopg2.OperationalError: connection pool exhausted (max=20)",
+                                  "ERROR POST /v1/charge 503 upstream timeout after 30000ms",
+                                  "ERROR password=******** host=orders-db.internal timeout"]},
+                    recommendation="Check DB connection pool settings changed in the latest deploy; "
+                                   "consider rollback of payment-api.",
+                    tags={"service": "payment-api", "team": "payments", "env": "prod", "owner": "maria"}),
+            self._f(category=Category.INCIDENT, check="alarm_firing", resource_type="alarm",
+                    resource_id="payment-api-5xx-rate", severity=Severity.HIGH,
+                    title="Alarm payment-api-5xx-rate is in ALARM",
+                    evidence={"metric": "HTTPCode_Target_5XX_Count", "threshold": 50, "current": 412,
+                              "since": (spike_start + timedelta(minutes=6)).isoformat()},
+                    recommendation="Correlates with the log error spike; same root cause likely.",
+                    tags={"service": "payment-api", "team": "payments", "env": "prod"}),
+            self._f(category=Category.INCIDENT, check="capacity_forecast", resource_type="database",
+                    resource_id="orders-db", severity=Severity.MEDIUM,
+                    title="orders-db free storage will run out in ~5 days",
+                    evidence={"free_storage_gb": 18.4, "daily_growth_gb": 3.6, "days_left": 5.1},
+                    recommendation="Enable storage autoscaling or increase allocated storage before Friday.",
+                    tags={"service": "orders", "team": "orders", "env": "prod", "owner": "li"}),
+        ]
+
+    def recent_changes(self, since: datetime) -> list[Change]:
+        changes = [
+            Change(cloud="mock", account=self.account, region=self.region,
+                   at=self.now - timedelta(minutes=42), actor="role/github-actions-deployer",
+                   action="UpdateService", resource="ecs/prod/payment-api (task def :148 -> :149)",
+                   source="cloudtrail"),
+            Change(cloud="mock", account=self.account, region=self.region,
+                   at=self.now - timedelta(minutes=44), actor="role/github-actions-deployer",
+                   action="RegisterTaskDefinition",
+                   resource="payment-api:149 (env DB_POOL_MAX 50 -> 20)", source="cloudtrail"),
+            Change(cloud="mock", account=self.account, region=self.region,
+                   at=self.now - timedelta(hours=6), actor="user/sam",
+                   action="RunInstances", resource="ec2/i-0f9e8d7c6b5a40002", source="cloudtrail"),
+        ]
+        return [c for c in changes if c.at >= since]
+
+    def list_resources(self) -> list[Finding]:
+        return self.find_waste()
+
+    def search_logs(self, query: str, minutes: int = 60, source: str | None = None) -> list[dict]:
+        lines = [
+            {"source": "/ecs/payment-api", "message": "ERROR psycopg2.OperationalError: connection pool "
+                                                      "exhausted (max=20)"},
+            {"source": "/ecs/payment-api", "message": "WARN pool wait 29.8s for connection"},
+            {"source": "/ecs/payment-api", "message": "ERROR POST /v1/charge 503 upstream timeout"},
+            {"source": "/ecs/payment-api", "message": "INFO starting payment-api build=149 DB_POOL_MAX=20"},
+            {"source": "/ecs/orders", "message": "INFO order 88123 created"},
+        ]
+        q = query.lower()
+        return [ln for ln in lines if (not source or ln["source"] == source)
+                and (q in ln["message"].lower() or q == "*")]

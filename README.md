@@ -1,0 +1,193 @@
+# infralens
+
+**Find wasted cloud money and catch incidents early, across any cloud, through any AI.**
+
+infralens is an open-source, vendor-neutral platform layer. You plug clouds in on one side
+(AWS, Azure, more via plugins) and AI clients on the other (Claude, ChatGPT, Cursor, local models via
+Ollama), speaking the open [Model Context Protocol](https://modelcontextprotocol.io). It is
+**read-only by design**: it finds and explains problems, and a human applies the fix.
+
+```
+ any cloud                      infralens                                    any AI
+┌───────────┐   ┌──────────────────────────────────────────────┐   ┌──────────────────────┐
+│ AWS       │   │ provider plugins → one Finding schema        │   │ Claude (Desktop/Code)│
+│ Azure β   │──►│ policy-as-code · ownership · correlation     │──►│ ChatGPT (Dev Mode)   │
+│ mock      │   │ lifecycle + dedupe · savings tracking        │MCP│ Cursor / VS Code     │
+│ GCP, k8s… │   │ secret masking · audit log · read-only IAM   │   │ Ollama (via ollmcp)  │
+└───────────┘   └──────────────────────────────────────────────┘   └──────────────────────┘
+                    ▲ Ask mode: chat with your cloud     ▲ Watch mode: daily scan → GitHub Issue / Slack
+```
+
+## Why
+
+Two things hurt every platform team, every week:
+
+1. **Paying for nothing.** Forgotten volumes, idle instances, databases with zero connections, unused IPs,
+   ancient snapshots. Nobody owns them, so nobody deletes them.
+2. **Finding out too late.** Error rates creep up after a deploy, a disk fills up over a week, and you
+   learn about it from a customer. Then you spend 40 minutes jumping between consoles to work out *what changed*.
+
+AI assistants can reason about this, but they can't *see* your cloud. infralens gives them safe,
+structured, read-only eyes, and a standard so the same tools work on every cloud and with every model.
+
+## What it does
+
+| | Checks (v0.1) |
+|---|---|
+| 💸 **Waste** | Unattached volumes/disks · idle VMs (CPU below threshold over N days) · idle databases (0 connections) · unused public IPs · old snapshots · stopped-but-still-billing instances |
+| 🚨 **Incidents** | Firing alarms · log error spikes vs. baseline · capacity running out · **"what changed?"**: every incident is correlated with deploys/API writes (CloudTrail, Azure Activity Log) just before it started |
+| 🏷️ **Hygiene** | Resources missing ownership tags (`owner`, `team`, `env`) |
+| 📈 **Proof of value** | Every finding has a stable ID and lifecycle (new → open → acknowledged/suppressed → resolved). Fixed waste is counted as **realised savings** |
+
+Example (from the built-in mock environment, see [`docs/sample-report.md`](docs/sample-report.md)):
+
+> 🔴 **payment-api errors up 14.2x in the last 60 min**
+> Log: `ERROR psycopg2.OperationalError: connection pool exhausted (max=20)`
+> **Likely cause:** `RegisterTaskDefinition` on `payment-api:149 (env DB_POOL_MAX 50 -> 20)` by
+> `role/github-actions-deployer`, 6 min before it started ⬅ same service
+>
+> 💸 **$533/mo ($6,396/yr) of waste** in 5 resources, each with an owner and the exact command to fix it.
+
+## Quick start (no cloud account needed)
+
+```bash
+pip install "infralens-mcp[aws]"      # or: pip install -e ".[aws,dev]" from a clone
+infralens scan                         # scans the built-in mock environment
+```
+
+**Full local demo against a simulated AWS account** (Docker, nothing to sign up for):
+
+```bash
+docker compose up --build -d          # simulated AWS → seeded with waste + an incident → MCP server on :8080
+curl localhost:8080/healthz
+python demo/mcp_client_demo.py http://localhost:8080/mcp change-me-local-demo   # talk to it like an AI would
+docker compose run --rm infralens scan                                             # Markdown report
+```
+
+## Connect your AI
+
+**Claude Desktop** (`claude_desktop_config.json`), local stdio:
+
+```json
+{ "mcpServers": { "infralens": { "command": "infralens", "args": ["serve"],
+    "env": { "INFRALENS_PROVIDERS": "aws", "AWS_PROFILE": "readonly" } } } }
+```
+
+**Claude Code**
+
+```bash
+claude mcp add infralens -- infralens serve                                   # local
+claude mcp add --transport http infralens https://<your-host>/mcp \
+  --header "Authorization: Bearer $INFRALENS_API_TOKEN"                       # hosted
+```
+
+**ChatGPT:** host it (see below), then add it as a custom connector in Developer Mode using the `/mcp` URL.
+ChatGPT only talks to remote (HTTPS) MCP servers, and write-capable tools depend on your plan. If the connector
+UI can't send a bearer header, set `INFRALENS_ALLOW_QUERY_TOKEN=1` and use `https://<host>/mcp?token=...`
+(demo use only).
+
+**Local models (Ollama):** Ollama itself isn't an MCP client, so use one in front of it, such as
+[`ollmcp`](https://github.com/jonigl/mcp-client-for-ollama), Goose or Open WebUI, with a tool-capable model
+(e.g. `qwen2.5`, `llama3.1`). Point it at `infralens serve` (stdio) or the HTTP URL.
+
+Then just ask:
+
+- *"Where are we wasting money on AWS? Group it by team."*
+- *"Why is payment-api failing? What changed right before it started?"*
+- *"Search the payment-api logs for 'pool exhausted' in the last 30 minutes."*
+- *"Suppress the snapshot finding; it's our legal-hold backup."*
+- *"How much have we saved since we started using infralens?"*
+
+### MCP tools
+
+| Tool | Purpose |
+|---|---|
+| `scan` | Everything: incidents, waste, hygiene, new/fixed since the last scan |
+| `find_waste` | Waste only, totals by team |
+| `find_incidents` | Alarms, log spikes, capacity risks, each with suspected changes |
+| `what_changed` | Deploys and write events in the last N hours |
+| `search_logs` | Free-text log search (secrets masked) |
+| `list_findings` | Tracked findings with lifecycle status |
+| `acknowledge_finding` / `suppress_finding` | Triage. Changes infralens state only, **never the cloud** |
+| `savings_report` | Realised savings, open waste, incidents caught |
+| `list_providers` | Installed and enabled cloud plugins |
+
+Plus prompts `morning_check` and `investigate(service)`, and resource `infralens://policy`.
+
+## Watch mode (proactive)
+
+```bash
+infralens daily --model anthropic/claude-sonnet-5-5 --github-repo you/ops-reports   # or openai/..., ollama/...
+```
+
+Scans, asks **any** LLM (via LiteLLM) for a 150-word triage summary, and publishes the report to a file,
+a GitHub Issue or Slack. The report ships even if the LLM is unavailable. Schedule it with:
+
+- **AWS:** Lambda + EventBridge Scheduler (included in the OpenTofu module), state kept in S3
+- **GitHub Actions:** [`.github/workflows/daily-scan.yml`](.github/workflows/daily-scan.yml), using OIDC → read-only role with no stored keys
+- **Anywhere else:** cron + `infralens daily`
+
+## Deploy to AWS with OpenTofu
+
+[`deploy/aws`](deploy/aws) creates: ECR repos, the MCP server on **App Runner** (HTTPS + bearer token
+from Secrets Manager), the daily **Lambda** + **EventBridge Scheduler**, an encrypted S3 state bucket and a
+**least-privilege read-only IAM policy** ([`iam_policy.json`](deploy/aws/iam_policy.json): only
+`Describe*`, `GetMetricStatistics`, `FilterLogEvents`, `LookupEvents`). See
+[`deploy/aws/README.md`](deploy/aws/README.md).
+
+Want real findings in a sandbox account? [`demo/sandbox-tofu`](demo/sandbox-tofu) creates a few cheap,
+deliberately wasteful resources (`tofu destroy` when done).
+
+## Policy as code
+
+Teams tune behaviour in `infralens.yaml` without touching code (see
+[`infralens.example.yaml`](infralens.example.yaml)): idle thresholds, error-spike sensitivity, correlation
+window, required tags, and tag-based ignore rules (`env: sandbox` is ignored by default).
+
+## Safety model
+
+- **Read-only.** Providers only call `Describe/List/Get/Filter/Lookup` APIs. The IAM policy enforces it.
+- **Suggest, never apply.** Fixes are returned as commands for a human to run.
+- **Secrets never reach the AI.** Passwords, tokens, keys, JWTs and connection strings are masked in
+  evidence, logs and LLM prompts.
+- **Everything is audited.** Every tool call is logged as JSON lines (`~/.infralens/audit.jsonl`).
+- **HTTP refuses to start without a token.** The bearer token is compared in constant time.
+- **One broken cloud never breaks the scan.** Errors are reported per provider.
+
+## Add a cloud (contributions welcome)
+
+Implement four read-only methods and return standard `Finding`s:
+
+```python
+from infralens.providers.base import Provider
+
+class GCPProvider(Provider):
+    name = "gcp"
+    def find_waste(self): ...          # -> list[Finding]
+    def find_incidents(self): ...      # -> list[Finding]
+    def recent_changes(self, since): ...  # -> list[Change]
+    def list_resources(self): ...      # optional, for tag hygiene
+```
+
+Register it in `providers/__init__.py`, or ship it as a separate package via the `infralens.providers`
+entry point. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Roadmap
+
+- [x] AWS: waste, alarms, log spikes, CloudTrail correlation, hygiene
+- [x] Azure (beta): unattached disks, stopped-not-deallocated VMs, unused IPs, alerts, Activity Log
+- [x] MCP over stdio + Streamable HTTP, watch mode, Lambda/GitHub Actions, OpenTofu
+- [ ] GCP provider · Kubernetes provider (idle workloads, crash loops, OOMKills)
+- [ ] OAuth 2.1 for hosted MCP (in addition to bearer tokens)
+- [ ] Cost Explorer / Azure Cost Management actuals alongside list-price estimates
+- [ ] Azure deploy module (Container Apps + job) · Slack interactive triage
+
+## Development
+
+```bash
+pip install -e ".[aws,dev]"
+pytest -q            # 27 tests: core, AWS (simulated with moto), Azure (SDK fakes), MCP stdio + HTTP, Lambda
+ruff check src tests demo
+```
+
+Costs are on-demand list-price estimates for ranking waste, not invoices. MIT licensed.

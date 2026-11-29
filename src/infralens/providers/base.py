@@ -1,0 +1,46 @@
+"""The provider contract. Implement this once per cloud and infralens does the rest."""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from datetime import datetime
+
+from ..models import Change, Finding
+from ..policy import Policy
+
+
+class Provider(ABC):
+    """Every cloud plugin implements these read-only methods and returns standard Findings.
+
+    Rules for provider authors:
+      * READ-ONLY. Never create, modify or delete anything.
+      * Return `Finding` / `Change` objects only; never raw SDK objects.
+      * Fill `tags` so the engine can resolve owner/team/env and apply ignore rules.
+      * Put numbers the AI needs to reason about into `evidence`.
+    """
+
+    name: str = "base"
+
+    def __init__(self, policy: Policy):
+        self.policy = policy
+        self.options = policy.provider_options.get(self.name, {})
+
+    @abstractmethod
+    def find_waste(self) -> list[Finding]:
+        """Idle / unused / orphaned resources that cost money."""
+
+    @abstractmethod
+    def find_incidents(self) -> list[Finding]:
+        """Firing alarms, log error spikes, capacity about to run out."""
+
+    @abstractmethod
+    def recent_changes(self, since: datetime) -> list[Change]:
+        """Write/deploy events since `since` (for 'what changed?' correlation)."""
+
+    def list_resources(self) -> list[Finding]:
+        """Optional: resources for hygiene checks (required tags). Return HYGIENE-ready stubs."""
+        return []
+
+    def search_logs(self, query: str, minutes: int = 60, source: str | None = None) -> list[dict]:
+        """Optional: free-text log search used by the AI to dig into an incident."""
+        return []
