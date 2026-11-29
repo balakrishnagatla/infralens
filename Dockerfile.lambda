@@ -1,5 +1,5 @@
 # Watch-mode image for AWS Lambda (scheduled daily scan).
-FROM public.ecr.aws/lambda/python:3.12
+FROM public.ecr.aws/lambda/python:3.14
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
 RUN pip install ".[aws,ai]" --target "${LAMBDA_TASK_ROOT}"
