@@ -7,14 +7,14 @@ then pastes errors into a chatbot that can't see any of it. That takes 30–45 m
 error spike, sample log lines (secrets masked) and the deploy that happened 6 minutes earlier, then
 `search_logs` to confirm. First hypothesis in under 2 minutes, with evidence.
 
-## 2. The Monday-morning money leak report
+## 2. The Monday-morning discoveries report
 Watch mode runs before anyone wakes up and opens one GitHub Issue: *"3 new, 2 fixed since yesterday; $533/mo
-of waste; payment-api error spike after deploy :149."* Because findings are deduplicated and tracked, the
+of savings available; payment-api error spike after deploy :149."* Because findings are deduplicated and tracked, the
 report shows only what changed, so people keep reading it.
 
 ## 3. FinOps without a FinOps team
-*"Where are we wasting money? Group it by team."* `find_waste` returns totals by team from tags, each with
-the exact command to fix it. Unowned resources are surfaced as hygiene findings so they stop being invisible.
+*"Where can we save money? Group it by team."* `find_savings` returns totals by team from tags, each with
+a ready-to-run action. Resources without an owner show up as ownership gaps, so they get claimed.
 
 ## 4. Early warning before it's an incident
 Capacity trends ("orders-db runs out of storage in ~5 days") and error-rate drift appear in the daily
@@ -27,4 +27,4 @@ means adding a plugin, not a new tool.
 
 ## 6. Proving the platform's value
 `savings_report` turns the work into a number leadership understands: realised monthly and annual savings
-from waste that was actually removed, plus incidents caught.
+from savings opportunities that were actually resolved, plus reliability alerts raised early.

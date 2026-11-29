@@ -1,4 +1,4 @@
-# Creates a few deliberately wasteful resources in a SANDBOX AWS account so infralens has real
+# Creates a few idle, unused resources (savings opportunities) in a SANDBOX AWS account so infralens has real
 # things to find. Costs roughly $0.50/day while it exists. Destroy with `tofu destroy` afterwards.
 terraform {
   required_providers {

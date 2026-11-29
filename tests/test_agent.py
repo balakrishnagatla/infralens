@@ -34,4 +34,4 @@ def test_daily_with_any_model(monkeypatch, tmp_path):
 def test_daily_survives_llm_failure(monkeypatch):
     _fake_litellm(monkeypatch, boom=True)
     md = agent.run_daily(Engine(Policy(providers=["mock"]), store=Store()), model="openai/gpt-4o-mini")
-    assert "AI summary" not in md and "Waste" in md
+    assert "AI summary" not in md and "Savings" in md

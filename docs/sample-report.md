@@ -1,8 +1,8 @@
-# infralens daily cloud health report: 2026-11-29 15:34 UTC
+# infralens daily discoveries: 2026-11-29 15:58 UTC
 
-**Clouds scanned:** mock · **Incidents:** 3 · **Waste:** $533.00/mo ($6,396/yr) in 5 resources · **Hygiene:** 2 · **New since last scan:** 10 · **Fixed since last scan:** 0
+**Clouds scanned:** mock · **Discoveries:** 10 · **Savings available:** $533.00/mo ($6,396/yr) across 5 resources · **Reliability alerts:** 3 · **Ownership gaps:** 2 · **New today:** 10 · **Resolved since last scan:** 0
 
-## 🚨 Incidents and early warnings
+## 🛡️ Reliability alerts: catch it before customers do
 
 ### 🔴 payment-api errors up 14.2x in the last 60 min `NEW`
 - **Where:** mock / acme-prod / us-east-1 · `/ecs/payment-api` · owner: payments / maria
@@ -26,27 +26,27 @@
 - **Suggested next step:** Enable storage autoscaling or increase allocated storage before Friday.
 - id: `fnd_12eeca28f99a`
 
-## 💸 Waste: money spent on nothing
+## 💰 Savings opportunities: money you can get back
 
-| | Resource | What | $/mo | Owner | Suggested fix |
+| | Resource | What we discovered | $/mo | Owner | Suggested action |
 |---|---|---|---:|---|---|
 | 🟠 🆕 | `i-0f9e8d7c6b5a40002` (mock/us-east-1) | m5.2xlarge averaging 1.2% CPU over 7 days | 280.32 | ml / sam | Stop it, or right-size to t3.large (saves ~$220/mo). |
 | 🟠 🆕 | `db-staging-orders-old` (mock/us-east-1) | RDS db.m5.large with 0 connections for 7 days | 147.83 | orders | Take a final snapshot and delete the instance. |
 | 🟡 🆕 | `vol-0a1b2c3d4e5f60001` (mock/us-east-1) | 500 GiB gp2 volume unattached for 63 days | 50.00 | data / priya | Snapshot if needed, then delete: aws ec2 delete-volume --volume-id vol-0a1b2c3d4e5f60001 |
 | ⚪ 🆕 | `snap-0aa11bb22cc330005` (mock/us-east-1) | 1 TiB snapshot is 412 days old | 51.20 | platform / alex | Confirm retention requirement; archive to snapshot archive tier or delete. |
-| ⚪ 🆕 | `eipalloc-0123456789abc0004` (mock/us-east-1) | Elastic IP 3.91.24.17 not attached to anything | 3.65 | **unowned** | Release: aws ec2 release-address --allocation-id eipalloc-0123456789abc0004 |
-| | | **Total** | **533.00** | | |
+| ⚪ 🆕 | `eipalloc-0123456789abc0004` (mock/us-east-1) | Elastic IP 3.91.24.17 not attached to anything | 3.65 | _owner needed_ | Release: aws ec2 release-address --allocation-id eipalloc-0123456789abc0004 |
+| | | **Total savings available** | **533.00** | | |
 
-## 🏷️ Hygiene (2 resources missing ownership tags)
+## 🏷️ Ownership gaps: 2 resources waiting for an owner
 
-- `db-staging-orders-old` (mock): missing owner
-- `eipalloc-0123456789abc0004` (mock): missing owner, team, env
+- `db-staging-orders-old` (mock): add owner
+- `eipalloc-0123456789abc0004` (mock): add owner, team, env
 
-## 📈 Impact so far
+## 🏆 Impact so far
 
-- Realised savings: **$0.00/mo** ($0/yr) from 0 fixed resources
-- Waste still open: $533.00/mo
-- Incidents detected: 3 · Scans run: 1
+- Savings captured: **$0.00/mo** ($0/yr) from 0 resolved resources
+- Savings still available: $533.00/mo
+- Reliability alerts raised early: 3 · Scans run: 1
 
 ---
 _infralens is read-only: it never changes your cloud. Costs are list-price estimates._

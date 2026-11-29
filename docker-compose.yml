@@ -1,4 +1,4 @@
-# Zero-cloud demo: a simulated AWS account (moto server), seeded with waste + an incident,
+# Zero-cloud demo: a simulated AWS account (moto server), seeded with savings + an incident,
 # and the infralens MCP server scanning it.
 #
 #   docker compose up --build

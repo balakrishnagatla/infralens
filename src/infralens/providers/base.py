@@ -26,7 +26,7 @@ class Provider(ABC):
         self.options = policy.provider_options.get(self.name, {})
 
     @abstractmethod
-    def find_waste(self) -> list[Finding]:
+    def find_savings(self) -> list[Finding]:
         """Idle / unused / orphaned resources that cost money."""
 
     @abstractmethod
@@ -38,7 +38,7 @@ class Provider(ABC):
         """Write/deploy events since `since` (for 'what changed?' correlation)."""
 
     def list_resources(self) -> list[Finding]:
-        """Optional: resources for hygiene checks (required tags). Return HYGIENE-ready stubs."""
+        """Optional: resources for ownership checks (required tags). Return OWNERSHIP-ready stubs."""
         return []
 
     def search_logs(self, query: str, minutes: int = 60, source: str | None = None) -> list[dict]:

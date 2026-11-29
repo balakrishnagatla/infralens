@@ -13,11 +13,11 @@ def engine(**kw):
     return Engine(Policy(providers=["mock"], **kw), store=Store())
 
 
-def test_mock_scan_finds_waste_incidents_and_hygiene():
+def test_mock_scan_discovers_savings_incidents_and_ownership_gaps():
     r = engine().scan()
     assert len(r.incidents) == 3
-    assert r.monthly_waste_usd > 500
-    assert r.hygiene, "untagged resources must be reported"
+    assert r.monthly_savings_usd > 500
+    assert r.ownership, "untagged resources must be reported"
     assert r.incidents[0].severity.value == "critical", "incidents sorted by severity"
 
 
@@ -30,7 +30,7 @@ def test_policy_ignore_tags_drop_sandbox():
 
 def test_owner_enrichment_from_tags():
     r = engine().scan()
-    vol = next(f for f in r.waste if f.resource_id.startswith("vol-"))
+    vol = next(f for f in r.savings if f.resource_id.startswith("vol-"))
     assert (vol.owner, vol.team, vol.env) == ("priya", "data", "prod")
 
 
@@ -69,15 +69,15 @@ def test_lifecycle_new_open_resolved_and_savings():
     assert r2.new_ids == [] and r2.resolved_ids == []
     # simulate someone deleting the unattached volume
     prov = e.provider("mock")
-    orig = prov.find_waste
-    prov.find_waste = lambda: [f for f in orig() if not f.resource_id.startswith("vol-")]
-    prov.list_resources = prov.find_waste
+    orig = prov.find_savings
+    prov.find_savings = lambda: [f for f in orig() if not f.resource_id.startswith("vol-")]
+    prov.list_resources = prov.find_savings
     r3 = e.scan()
     assert len(r3.resolved_ids) == 1
     s = store.savings()
-    assert s["realised_monthly_savings_usd"] == 50.0 and s["resolved_waste_findings"] == 1
+    assert s["realised_monthly_savings_usd"] == 50.0 and s["captured_savings_findings"] == 1
     # and it comes back -> flagged as new again (regression)
-    prov.find_waste = orig
+    prov.find_savings = orig
     prov.list_resources = orig
     r4 = e.scan()
     assert len(r4.new_ids) == 1
@@ -86,20 +86,20 @@ def test_lifecycle_new_open_resolved_and_savings():
 def test_suppressed_findings_are_hidden():
     e = engine()
     r = e.scan()
-    target = r.waste[0].id
+    target = r.savings[0].id
     assert e.suppress(target, "intentional DR standby")
     assert target not in {f.id for f in e.scan().findings}
 
 
 def test_finding_id_is_stable():
-    kw = dict(cloud="aws", account="1", region="us-east-1", category=Category.WASTE, check="x",
+    kw = dict(cloud="aws", account="1", region="us-east-1", category=Category.SAVINGS, check="x",
               resource_type="t", resource_id="r", title="a")
     assert Finding(**kw).id == Finding(**{**kw, "title": "different"}).id
 
 
 def test_broken_provider_does_not_break_scan():
     class Boom:
-        def find_waste(self):
+        def find_savings(self):
             raise RuntimeError("no creds")
 
     e = Engine(Policy(providers=["mock", "boom"]), store=Store())
@@ -111,10 +111,10 @@ def test_broken_provider_does_not_break_scan():
 
 def test_policy_yaml(tmp_path):
     p = tmp_path / "infralens.yaml"
-    p.write_text("providers: [mock]\nwaste:\n  min_monthly_cost_usd: 100\n")
+    p.write_text("providers: [mock]\nsavings:\n  min_monthly_cost_usd: 100\n")
     pol = load_policy(p)
     r = Engine(pol, store=Store()).scan()
-    assert all(f.est_monthly_cost_usd >= 100 for f in r.waste)
+    assert all(f.est_monthly_cost_usd >= 100 for f in r.savings)
 
 
 def test_markdown_report():

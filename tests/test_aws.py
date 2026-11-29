@@ -83,17 +83,17 @@ def seed(session):
 
 def make_engine(session, **policy_kw):
     policy = Policy(providers=["aws"], regions=[R], **policy_kw)
-    policy.waste.snapshot_max_age_days = 0  # moto can't backdate snapshots
+    policy.savings.snapshot_max_age_days = 0  # moto can't backdate snapshots
     prov = AWSProvider(policy, session=session)
     return Engine(policy, store=Store(), providers={"aws": prov}), prov
 
 
-def test_aws_waste_detection(aws):
+def test_aws_savings_detection(aws):
     ids = seed(aws)
     e, _ = make_engine(aws)
     r = e.scan()
     by_check = {}
-    for f in r.waste:
+    for f in r.savings:
         by_check.setdefault(f.check, []).append(f)
     assert [f.resource_id for f in by_check["unattached_volume"]] == [ids["vol"]]  # sandbox one ignored
     assert by_check["unattached_volume"][0].est_monthly_cost_usd == 16.0
@@ -103,7 +103,7 @@ def test_aws_waste_detection(aws):
     idle = [f.resource_id for f in by_check["idle_instance"]]
     assert ids["idle"] in idle and ids["busy"] not in idle
     assert [f.resource_id for f in by_check["idle_database"]] == ["old-staging-db"]
-    assert r.monthly_waste_usd > 100
+    assert r.monthly_savings_usd > 100
     assert not r.errors, r.errors
 
 
@@ -121,11 +121,11 @@ def test_aws_incidents_alarm_and_log_spike(aws):
     assert "hunter" not in str(spike.evidence), "log secrets must be masked"
 
 
-def test_aws_hygiene_untagged(aws):
+def test_aws_ownership_untagged(aws):
     ids = seed(aws)
     e, _ = make_engine(aws)
-    r = e.scan(categories=("hygiene",))
-    flagged = {f.resource_id for f in r.hygiene}
+    r = e.scan(categories=("ownership",))
+    flagged = {f.resource_id for f in r.ownership}
     assert ids["idle"] in flagged          # missing owner/env
     assert ids["busy"] not in flagged      # fully tagged
 

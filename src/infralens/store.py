@@ -1,7 +1,7 @@
 """Finding lifecycle + savings tracking, in a single SQLite file.
 
 new -> open -> (acknowledged | suppressed) -> resolved
-A waste finding that disappears between scans is counted as realised savings.
+A savings finding that disappears between scans is counted as realised savings.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS findings (
 CREATE TABLE IF NOT EXISTS scans (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   at TEXT NOT NULL,
-  findings INTEGER, new INTEGER, resolved INTEGER, monthly_waste_usd REAL
+  findings INTEGER, new INTEGER, resolved INTEGER, monthly_savings_usd REAL
 );
 """
 
@@ -93,9 +93,9 @@ class Store:
         self.db.commit()
         return new_ids, resolved_ids
 
-    def record_scan(self, findings: int, new: int, resolved: int, waste: float) -> None:
-        self.db.execute("INSERT INTO scans(at,findings,new,resolved,monthly_waste_usd) VALUES (?,?,?,?,?)",
-                        (utcnow().isoformat(), findings, new, resolved, waste))
+    def record_scan(self, findings: int, new: int, resolved: int, savings: float) -> None:
+        self.db.execute("INSERT INTO scans(at,findings,new,resolved,monthly_savings_usd) VALUES (?,?,?,?,?)",
+                        (utcnow().isoformat(), findings, new, resolved, savings))
         self.db.commit()
 
     # -- queries -------------------------------------------------------------
@@ -130,14 +130,14 @@ class Store:
         return {r["id"] for r in rows}
 
     def savings(self) -> dict:
-        """Realised savings = monthly cost of waste findings that got resolved."""
+        """Realised savings = monthly cost of savings findings that got resolved."""
         rows = self.db.execute(
             "SELECT est_monthly_cost_usd, resolved_at FROM findings WHERE category=? AND status=?",
-            (Category.WASTE.value, Status.RESOLVED.value),
+            (Category.SAVINGS.value, Status.RESOLVED.value),
         ).fetchall()
         open_rows = self.db.execute(
             "SELECT est_monthly_cost_usd FROM findings WHERE category=? AND status IN (?,?,?)",
-            (Category.WASTE.value, Status.NEW.value, Status.OPEN.value, Status.ACKNOWLEDGED.value),
+            (Category.SAVINGS.value, Status.NEW.value, Status.OPEN.value, Status.ACKNOWLEDGED.value),
         ).fetchall()
         caught = self.db.execute(
             "SELECT COUNT(*) c FROM findings WHERE category=?", (Category.INCIDENT.value,)
@@ -147,8 +147,8 @@ class Store:
         return {
             "realised_monthly_savings_usd": realised,
             "realised_annual_savings_usd": round(realised * 12, 2),
-            "resolved_waste_findings": len(rows),
-            "open_monthly_waste_usd": round(sum(r["est_monthly_cost_usd"] for r in open_rows), 2),
+            "captured_savings_findings": len(rows),
+            "open_monthly_savings_usd": round(sum(r["est_monthly_cost_usd"] for r in open_rows), 2),
             "incidents_detected_total": caught,
             "scans_run": scans,
             "as_of": datetime.now().isoformat(timespec="seconds"),

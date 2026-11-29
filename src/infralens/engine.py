@@ -37,8 +37,8 @@ class Engine:
         f.evidence = mask(f.evidence)
         return f
 
-    def _hygiene(self, prov: Provider) -> list[Finding]:
-        required = self.policy.hygiene.required_tags
+    def _ownership(self, prov: Provider) -> list[Finding]:
+        required = self.policy.ownership.required_tags
         out = []
         for r in prov.list_resources():
             if self.policy.is_ignored(r.tags):
@@ -47,7 +47,7 @@ class Engine:
             if not missing:
                 continue
             out.append(Finding(
-                cloud=r.cloud, account=r.account, region=r.region, category=Category.HYGIENE,
+                cloud=r.cloud, account=r.account, region=r.region, category=Category.OWNERSHIP,
                 check="missing_tags", resource_type=r.resource_type, resource_id=r.resource_id,
                 title=f"{r.resource_type} {r.resource_id} is missing tags: {', '.join(missing)}",
                 severity=Severity.LOW, evidence={"missing": missing, "present": sorted(r.tags)},
@@ -86,7 +86,7 @@ class Engine:
                     for score, _, c in suspects[:3]]
 
     # -- main entry points ---------------------------------------------------
-    def scan(self, categories: tuple[str, ...] = ("waste", "incident", "hygiene"),
+    def scan(self, categories: tuple[str, ...] = ("savings", "incident", "ownership"),
              providers: list[str] | None = None) -> ScanResult:
         started = utcnow()
         names = providers or self.provider_names
@@ -97,9 +97,9 @@ class Engine:
         for name in names:
             try:
                 prov = self.provider(name)
-                if "waste" in categories:
-                    findings += [f for f in prov.find_waste()
-                                 if f.est_monthly_cost_usd >= self.policy.waste.min_monthly_cost_usd]
+                if "savings" in categories:
+                    findings += [f for f in prov.find_savings()
+                                 if f.est_monthly_cost_usd >= self.policy.savings.min_monthly_cost_usd]
                 incs: list[Finding] = []
                 if "incident" in categories:
                     incs = prov.find_incidents()
@@ -107,8 +107,8 @@ class Engine:
                     changes += ch
                     self._correlate(incs, ch)
                     findings += incs
-                if "hygiene" in categories:
-                    findings += self._hygiene(prov)
+                if "ownership" in categories:
+                    findings += self._ownership(prov)
             except Exception as exc:  # noqa: BLE001  one broken cloud must not break the scan
                 errors.append(f"{name}: {type(exc).__name__}: {exc}")
         findings = [self._enrich(f) for f in findings if not self.policy.is_ignored(f.tags)]
@@ -120,11 +120,11 @@ class Engine:
         scanned = [n for n in names if not any(e.startswith(f"{n}:") for e in errors)]
         cloud_names = sorted({f.cloud for f in findings} | set(scanned))
         new_ids, resolved_ids = ([], [])
-        if set(categories) == {"waste", "incident", "hygiene"}:
+        if set(categories) == {"savings", "incident", "ownership"}:
             new_ids, resolved_ids = self.store.reconcile(findings, cloud_names)
             self.store.record_scan(len(findings), len(new_ids), len(resolved_ids),
                                    round(sum(f.est_monthly_cost_usd for f in findings
-                                             if f.category == Category.WASTE), 2))
+                                             if f.category == Category.SAVINGS), 2))
         return ScanResult(started_at=started, finished_at=utcnow(), providers=names, findings=findings,
                           new_ids=new_ids, resolved_ids=resolved_ids,
                           changes=sorted(changes, key=lambda c: c.at, reverse=True), errors=errors)

@@ -62,15 +62,15 @@ def make():
     return Engine(pol, store=Store(), providers={"azure": prov}), prov
 
 
-def test_azure_waste():
+def test_azure_savings():
     e, _ = make()
-    r = e.scan(categories=("waste",))
-    checks = {f.check: f for f in r.waste}
+    r = e.scan(categories=("savings",))
+    checks = {f.check: f for f in r.savings}
     assert checks["unattached_volume"].resource_id.endswith("orphan-1")
     assert checks["unattached_volume"].est_monthly_cost_usd == round(256 * 0.135, 2)
     assert checks["stopped_not_deallocated"].resource_id.endswith("vm-stopped")
     assert checks["unassociated_ip"].resource_id.endswith("pip-free")
-    assert len(r.waste) == 3
+    assert len(r.savings) == 3
 
 
 def test_azure_incident_correlated_with_activity_log():
