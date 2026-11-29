@@ -26,7 +26,8 @@ def main(argv: list[str] | None = None) -> int:
                                                           "across any cloud, through any AI.")
     p.add_argument("--version", action="version", version=f"infralens {__version__}")
     p.add_argument("--policy", default=os.environ.get("INFRALENS_POLICY"), help="path to infralens.yaml")
-    p.add_argument("-p", "--provider", action="append", help="override providers (repeatable): mock, aws, azure")
+    p.add_argument("-p", "--provider", action="append",
+                   help="override providers (repeatable): mock, aws, azure, kubernetes")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("scan", help="run a scan and print a report")

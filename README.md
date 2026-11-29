@@ -2,225 +2,219 @@
 
 [![ci](https://github.com/balakrishnagatla/infralens/actions/workflows/ci.yml/badge.svg)](https://github.com/balakrishnagatla/infralens/actions/workflows/ci.yml)
 [![codeql](https://github.com/balakrishnagatla/infralens/actions/workflows/codeql.yml/badge.svg)](https://github.com/balakrishnagatla/infralens/actions/workflows/codeql.yml)
+[![release](https://img.shields.io/github/v/release/balakrishnagatla/infralens)](https://github.com/balakrishnagatla/infralens/releases)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![python](https://img.shields.io/badge/python-3.11%20|%203.12%20|%203.13-blue)
-![MCP](https://img.shields.io/badge/MCP-stdio%20%2B%20streamable%20HTTP-14b8a6)
+![MCP](https://img.shields.io/badge/MCP-server-14b8a6)
 
-**Discover cloud cost savings and catch reliability issues early, across any cloud, through any AI.**
+**An open-source MCP server that lets any AI agent discover cloud cost savings and catch reliability issues
+early, across AWS, Azure and Kubernetes. Read-only by design.**
 
-infralens is an open-source, vendor-neutral platform layer. You plug clouds in on one side
-(AWS, Azure, Kubernetes, more via plugins) and AI clients on the other (Claude, ChatGPT, Cursor, local models via
-Ollama), speaking the open [Model Context Protocol](https://modelcontextprotocol.io). It is
-**read-only by design**: it discovers and explains, and a human takes the suggested action.
+![infralens: discover cloud cost savings and catch reliability issues early](docs/images/social-preview.png)
 
-![infralens architecture: any cloud → infralens → any AI over MCP](docs/images/architecture.png)
+Plug clouds in on one side and AI clients on the other: Claude, ChatGPT, Cursor, or a local model through
+Ollama, all over the open [Model Context Protocol](https://modelcontextprotocol.io). infralens discovers and
+explains; a human takes the suggested action.
+
+📖 **[Documentation wiki](https://github.com/balakrishnagatla/infralens/wiki)** ·
+[Getting started](#quick-start) · [Connect your AI](#connect-your-ai) · [Safety model](#safety-model) ·
+[Real-account results](#tested-on-real-infrastructure)
 
 ## Why
 
-Every platform team has two big opportunities hiding in plain sight:
+Every platform team has two opportunities hiding in plain sight:
 
-1. **Cost savings waiting to be captured.** Idle instances, unattached volumes, databases with zero connections,
-   unused IPs and old snapshots. Once each one has an owner and a one-line action, the money comes back.
-2. **Knowing first.** Error rates creep up after a deploy, a disk fills up over a week. Spot it early and
-   answer *what changed?* in seconds instead of 40 minutes across consoles.
+1. **Cost savings waiting to be captured.** Idle instances, unattached volumes, databases with zero
+   connections, unused IPs, old snapshots. Give each one an owner and a one-line action, and the money comes back.
+2. **Knowing first.** Error rates creep up after a deploy; a disk fills over a week. Spot it early and answer
+   *"what changed?"* in seconds instead of 40 minutes across consoles.
 
-AI assistants can reason about this, but they can't *see* your cloud. infralens gives them safe,
-structured, read-only eyes, and a standard so the same tools work on every cloud and with every model.
+AI assistants can reason about this, but they can't *see* your infrastructure. infralens gives them safe,
+structured, read-only eyes, with one standard that works on every cloud and with every model.
 
-## What it does
+## What it discovers
 
-| | Checks (v0.1) |
+| | AWS | Azure (beta) | Kubernetes |
+|---|---|---|---|
+| 💰 **Cost savings** | Idle EC2 and RDS, unattached EBS, unused Elastic IPs, old snapshots, long-stopped instances | Unattached disks, stopped-but-billing VMs, unused public IPs | Unmounted volume claims, Released volumes, LoadBalancers with no ready backends |
+| 🛡️ **Reliability alerts** | Firing alarms, log error spikes vs. baseline | Fired alerts | CrashLoopBackOff, OOMKilled, pods stuck Pending, NotReady nodes |
+| 🔎 **"What changed?"** | CloudTrail write events | Activity Log | Deployment rollouts |
+| 🏷️ **Ownership gaps** | Missing `owner` / `team` / `env` tags | | Missing labels on workloads |
+
+Every discovery has an estimated **$/month**, an **owner** (from tags), **evidence** and a **ready-to-run
+action**. Each one is tracked over time (new → open → acknowledged/suppressed → resolved), so the report
+shows only what changed, and resolved cost savings are counted as **savings captured**.
+
+## Tested on real infrastructure
+
+**AWS (real account, us-east-2).** Planted 5 resources with [`demo/sandbox-tofu`](demo/sandbox-tofu), then
+scanned:
+
+| Planted | Discovered |
 |---|---|
-| 💰 **Cost savings opportunities** | Unattached volumes/disks · idle VMs (CPU below threshold over N days) · idle databases (0 connections) · unused public IPs · old snapshots · stopped-but-still-billing instances |
-| 🛡️ **Reliability alerts** | Firing alarms · log error spikes vs. baseline · capacity running out · **"what changed?"**: every incident is correlated with deploys/API writes (CloudTrail, Azure Activity Log) just before it started |
-| ☸️ **Kubernetes** | Reliability alerts for CrashLoopBackOff, OOMKilled, pods stuck Pending and NotReady nodes, each matched to the Deployment rollout that preceded it · cost savings from unmounted volume claims, Released volumes and LoadBalancers with no ready backends · ownership gaps for workloads missing labels |
-| 🏷️ **Ownership gaps** | Resources that need ownership tags (`owner`, `team`, `env`) so discoveries reach the right team |
-| 📈 **Proof of value** | Every finding has a stable ID and lifecycle (new → open → acknowledged/suppressed → resolved). Resolved cost savings opportunities are counted as **realised savings** |
+| CloudWatch alarm in ALARM | ✅ reliability alert, traced to the `PutMetricAlarm` that created it |
+| 60 errors in a log group | ✅ reliability alert with the actual log lines |
+| Unused Elastic IP | ✅ $3.65/mo, with the release command |
+| Unattached 20 GiB volume | ✅ $1.60/mo, owner read from tags |
+| Untagged volume | ✅ ownership gap |
 
-### See it run
+After `tofu destroy`, the next scan reported **5 resolved** and **$5.25/mo of cost savings captured**. The run
+also found two bugs that simulated data couldn't: CloudShell heartbeats being reported as "likely causes", and
+misleading timing labels. Both are fixed, with regression tests built from the real events.
 
-An AI client calling the MCP server against a simulated AWS account (`docker compose up`, no cloud needed):
+**Kubernetes (real cluster in every CI run).** CI creates a [kind](https://kind.sigs.k8s.io) cluster, deploys
+the deliberately broken [`demo/k8s`](demo/k8s) namespace and scans it **using only the read-only RBAC role**:
+7 of 7 discoveries, no false positives, and the crash loop traced to the rollout that caused it.
+
+## See it run
+
+An AI client calling the MCP server (simulated AWS account, `docker compose up`):
 
 ![MCP scan output: cost savings opportunities and reliability alerts](docs/images/mcp-scan.png)
 
-The daily discoveries report (built-in demo scenario). Note the **likely cause** pinned to the deploy that
-changed `DB_POOL_MAX`, and the masked password in the log line:
+The daily discoveries report. Note the **likely cause** pinned to the deploy that changed `DB_POOL_MAX`, and
+the password masked in the log line:
 
 ![Daily discoveries report](docs/images/daily-discoveries.png)
 
-In short (from [`docs/sample-report.md`](docs/sample-report.md)):
+## Quick start
 
-> 🔴 **payment-api errors up 14.2x in the last 60 min**
-> Log: `ERROR psycopg2.OperationalError: connection pool exhausted (max=20)`
-> **Likely cause:** `RegisterTaskDefinition` on `payment-api:149 (env DB_POOL_MAX 50 -> 20)` by
-> `role/github-actions-deployer`, 6 min before it started ⬅ same service
->
-> 💰 **$533/mo ($6,396/yr) of cost savings available** across 5 resources, each with an owner and a ready-to-run action.
-
-## Quick start (no cloud account needed)
+No cloud account needed:
 
 ```bash
-pip install "infralens-mcp[aws]"      # or: pip install -e ".[aws,dev]" from a clone
-infralens scan                         # scans the built-in mock environment
+git clone https://github.com/balakrishnagatla/infralens && cd infralens
+pip install -e ".[aws]"
+infralens scan                  # built-in demo environment
 ```
 
-**Full local demo against a simulated AWS account** (Docker, nothing to sign up for):
+Or install straight from GitHub: `pip install "infralens-mcp[aws,k8s] @ git+https://github.com/balakrishnagatla/infralens"`.
+
+**Full local demo against a simulated AWS account** (Docker only):
 
 ```bash
-docker compose up --build -d          # simulated AWS → seeded with cost savings opportunities + a reliability alert → MCP server on :8080
-curl localhost:8080/healthz
+docker compose up --build -d    # simulated AWS → seeded discoveries → MCP server on localhost:8080
 python demo/mcp_client_demo.py http://localhost:8080/mcp change-me-local-demo   # talk to it like an AI would
-docker compose run --rm infralens scan                                             # Markdown report
+docker compose run --rm infralens scan
+docker compose down             # when done
+```
+
+**Your own infrastructure** (read-only):
+
+```bash
+INFRALENS_PROVIDERS=aws INFRALENS_REGIONS=us-east-1 infralens scan     # uses your AWS credentials/profile
+infralens -p kubernetes scan                                           # uses your current kubeconfig context
 ```
 
 ## Connect your AI
 
-**Claude Desktop** (`claude_desktop_config.json`), local stdio:
+**Claude Desktop** (`claude_desktop_config.json`):
 
 ```json
 { "mcpServers": { "infralens": { "command": "infralens", "args": ["serve"],
     "env": { "INFRALENS_PROVIDERS": "aws", "AWS_PROFILE": "readonly" } } } }
 ```
 
-**Claude Code**
+**Claude Code:**
 
 ```bash
-claude mcp add infralens -- infralens serve                                   # local
+claude mcp add infralens -- infralens serve                                  # local
 claude mcp add --transport http infralens https://<your-host>/mcp \
-  --header "Authorization: Bearer $INFRALENS_API_TOKEN"                       # hosted
+  --header "Authorization: Bearer $INFRALENS_API_TOKEN"                      # hosted
 ```
 
-**ChatGPT:** host it (see below), then add it as a custom connector in Developer Mode using the `/mcp` URL.
-ChatGPT only talks to remote (HTTPS) MCP servers, and write-capable tools depend on your plan. If the connector
-UI can't send a bearer header, set `INFRALENS_ALLOW_QUERY_TOKEN=1` and use `https://<host>/mcp?token=...`
-(demo use only).
+**ChatGPT:** host it ([Deploy](#deploy)), then add the `/mcp` URL as a custom connector in Developer Mode.
+**Local models:** Ollama isn't an MCP client itself, so put one in front of it, such as
+[`ollmcp`](https://github.com/jonigl/mcp-client-for-ollama), Goose or Open WebUI, with a tool-capable model.
 
-**Local models (Ollama):** Ollama itself isn't an MCP client, so use one in front of it, such as
-[`ollmcp`](https://github.com/jonigl/mcp-client-for-ollama), Goose or Open WebUI, with a tool-capable model
-(e.g. `qwen2.5`, `llama3.1`). Point it at `infralens serve` (stdio) or the HTTP URL.
+Then ask:
 
-Then just ask:
-
-- *"Where can we save money on AWS? Group it by team."*
+- *"Where can we save money? Group it by team."*
 - *"Why is payment-api failing? What changed right before it started?"*
 - *"Search the payment-api logs for 'pool exhausted' in the last 30 minutes."*
 - *"Suppress the snapshot finding; it's our legal-hold backup."*
 - *"How much have we saved since we started using infralens?"*
 
-### MCP tools
-
-| Tool | Purpose |
+| MCP tool | Purpose |
 |---|---|
-| `scan` | All discoveries: reliability alerts, cost savings opportunities, ownership gaps, new/resolved since last scan |
-| `find_cost_savings` | Cost savings opportunities, totals by team |
-| `find_incidents` | Reliability alerts: alarms, log spikes, capacity risks, each with suspected changes |
+| `scan` | All discoveries, plus what's new or resolved since the last scan |
+| `find_cost_savings` | Cost savings opportunities with totals by team |
+| `find_incidents` | Reliability alerts, each with suspected changes |
 | `what_changed` | Deploys and write events in the last N hours |
-| `search_logs` | Free-text log search (secrets masked) |
-| `list_findings` | Tracked findings with lifecycle status |
-| `acknowledge_finding` / `suppress_finding` | Triage. Changes infralens state only, **never the cloud** |
-| `savings_report` | Cost savings captured, cost savings still available, reliability alerts raised |
-| `list_providers` | Installed and enabled cloud plugins |
+| `search_logs` | Log search, secrets masked |
+| `list_findings` · `acknowledge_finding` · `suppress_finding` | Triage. Changes infralens' own state, **never the cloud** |
+| `savings_report` | Cost savings captured and still available |
+| `list_providers` | Installed and enabled providers |
 
-Plus prompts `morning_check` and `investigate(service)`, and resource `infralens://policy`.
+Plus the prompts `morning_check` and `investigate(service)`.
 
-## Watch mode (proactive)
+## Watch mode
 
 ```bash
 infralens daily --model anthropic/claude-sonnet-5-5 --github-repo you/ops-reports   # or openai/..., ollama/...
 ```
 
-Scans, asks **any** LLM (via LiteLLM) for a 150-word triage summary, and publishes the report to a file,
-a GitHub Issue or Slack. The report ships even if the LLM is unavailable. Schedule it with:
+Scans, asks **any** LLM (via LiteLLM) for a short triage summary, and publishes the report to a file, a GitHub
+Issue or Slack. The report still ships if the LLM is unavailable. Schedule it with Lambda + EventBridge
+(included in the OpenTofu module), [GitHub Actions](.github/workflows/daily-scan.yml) (OIDC, no stored keys)
+or cron.
 
-- **AWS:** Lambda + EventBridge Scheduler (included in the OpenTofu module), state kept in S3
-- **GitHub Actions:** [`.github/workflows/daily-scan.yml`](.github/workflows/daily-scan.yml), using OIDC → read-only role with no stored keys
-- **Anywhere else:** cron + `infralens daily`
+## Deploy
 
-## Deploy to AWS with OpenTofu
-
-[`deploy/aws`](deploy/aws) creates: ECR repos, the MCP server on **App Runner** (HTTPS + bearer token
-from Secrets Manager), the daily **Lambda** + **EventBridge Scheduler**, an encrypted S3 state bucket and a
-**least-privilege read-only IAM policy** ([`iam_policy.json`](deploy/aws/iam_policy.json): only
-`Describe*`, `GetMetricStatistics`, `FilterLogEvents`, `LookupEvents`). See
-[`deploy/aws/README.md`](deploy/aws/README.md).
-
-Want real findings in a sandbox account? [`demo/sandbox-tofu`](demo/sandbox-tofu) creates a few cheap,
-idle resources to discover (`tofu destroy` when done).
-
-## Kubernetes
-
-```bash
-pip install "infralens-mcp[k8s]"
-kubectl apply -f deploy/kubernetes/rbac.yaml     # read-only ClusterRole (get/list only)
-infralens -p kubernetes scan                      # uses your current kubeconfig context
-```
-
-Try it on a throwaway cluster with the deliberately broken demo:
-
-```bash
-kind create cluster
-kubectl apply -f demo/k8s/broken-shop.yaml && ./demo/k8s/make-it-interesting.sh
-python demo/k8s/verify.py                         # waits for the crash loop and OOM kill, then prints the report
-```
-
-Options (in `infralens.yaml` under `provider_options.kubernetes`): `context`, `namespaces` (allowlist),
-`exclude_namespaces` (default: system namespaces), `pending_minutes`, and `prices` for volume and load-balancer
-estimates.
-
-## Policy as code
-
-Teams tune behaviour in `infralens.yaml` without touching code (see
-[`infralens.example.yaml`](infralens.example.yaml)): idle thresholds, error-spike sensitivity, correlation
-window, required tags, and tag-based ignore rules (`env: sandbox` is ignored by default).
+- **AWS:** [`deploy/aws`](deploy/aws) (OpenTofu) creates the MCP server on App Runner (HTTPS + bearer token from
+  Secrets Manager), the daily Lambda + EventBridge Scheduler, an encrypted state bucket and a
+  [least-privilege read-only IAM policy](deploy/aws/iam_policy.json).
+- **Kubernetes:** [`deploy/kubernetes/rbac.yaml`](deploy/kubernetes/rbac.yaml) is a read-only ClusterRole
+  (`get`/`list` only).
+- **Container:** non-root image; `docker run -p 127.0.0.1:8080:8080 -e INFRALENS_API_TOKEN=... <image>`.
 
 ## Safety model
 
-- **Read-only.** Providers only call `Describe/List/Get/Filter/Lookup` APIs. The IAM policy enforces it.
-- **Suggest, never apply.** Fixes are returned as commands for a human to run.
-- **Secrets never reach the AI.** Passwords, tokens, keys, JWTs and connection strings are masked in
-  evidence, logs and LLM prompts.
-- **Everything is audited.** Every tool call is logged as JSON lines (`~/.infralens/audit.jsonl`).
-- **HTTP refuses to start without a token.** The bearer token is compared in constant time, and the server binds
-  to `127.0.0.1` unless you ask for more (containers pass `--host 0.0.0.0`).
-- **Supply chain.** CodeQL, Bandit, pip-audit and Trivy run on every PR, and Dependabot keeps dependencies current.
-  See [SECURITY.md](SECURITY.md) for private vulnerability reporting.
-- **One broken cloud never breaks the scan.** Errors are reported per provider.
+- **Read-only.** Providers only call describe/list/get APIs, and the shipped IAM policy and RBAC role enforce it.
+  CI proves the Kubernetes role can't delete anything.
+- **Suggest, never apply.** Actions are returned as commands for a human to run.
+- **Secrets never reach the AI.** Passwords, tokens, keys, JWTs and connection strings are masked in evidence,
+  log results and LLM prompts.
+- **Everything is audited.** Every tool call is written to `~/.infralens/audit.jsonl`.
+- **Locked-down HTTP.** Refuses to start without a token, compares it in constant time, and binds to
+  `127.0.0.1` unless told otherwise.
+- **Supply chain.** CodeQL, Bandit, pip-audit and Trivy on every PR; third-party Actions pinned to commit SHAs;
+  Dependabot; protected `main`. See [SECURITY.md](SECURITY.md).
 
-## Add a cloud (contributions welcome)
+## Configuration
 
-Implement four read-only methods and return standard `Finding`s:
+Teams tune behaviour in `infralens.yaml` ([example](infralens.example.yaml)) without code changes: idle
+thresholds, error-spike sensitivity, the "what changed?" window, required tags, tag-based ignore rules
+(`env: sandbox` is ignored by default), namespaces, and price overrides.
+
+## Contributing
+
+Adding a cloud means implementing four read-only methods that return standard discoveries:
 
 ```python
-from infralens.providers.base import Provider
-
 class GCPProvider(Provider):
     name = "gcp"
-    def find_cost_savings(self): ...        # -> list[Finding]
-    def find_incidents(self): ...      # -> list[Finding]
+    def find_cost_savings(self): ...      # -> list[Finding]
+    def find_incidents(self): ...         # -> list[Finding]
     def recent_changes(self, since): ...  # -> list[Change]
-    def list_resources(self): ...      # optional, for ownership gaps
+    def list_resources(self): ...         # optional, for ownership gaps
 ```
 
-Register it in `providers/__init__.py`, or ship it as a separate package via the `infralens.providers`
-entry point. See [CONTRIBUTING.md](CONTRIBUTING.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the wiki's
+[Adding a provider](https://github.com/balakrishnagatla/infralens/wiki/Adding-a-Provider) page. A GCP provider
+is a great first PR.
+
+```bash
+pip install -e ".[aws,k8s,dev]" && pytest -q && ruff check src tests demo
+```
 
 ## Roadmap
 
-- [x] AWS: cost savings opportunities, alarms, log spikes, CloudTrail correlation, ownership gaps
-- [x] Azure (beta): unattached disks, stopped-not-deallocated VMs, unused IPs, alerts, Activity Log
-- [x] MCP over stdio + Streamable HTTP, watch mode, Lambda/GitHub Actions, OpenTofu
-- [x] Kubernetes provider: crash loops, OOMKills, Pending pods, NotReady nodes, rollout correlation, unused volumes, idle load balancers (tested on a real kind cluster in CI, with read-only RBAC)
-- [ ] GCP provider · Kubernetes idle-workload detection from metrics-server
-- [ ] OAuth 2.1 for hosted MCP (in addition to bearer tokens)
-- [ ] Cost Explorer / Azure Cost Management actuals alongside list-price estimates
-- [ ] Azure deploy module (Container Apps + job) · Slack interactive triage
+- [x] AWS, Azure (beta) and Kubernetes providers
+- [x] MCP over stdio and Streamable HTTP; watch mode; OpenTofu deploy
+- [x] Tested on a real AWS account and a real Kubernetes cluster
+- [ ] Multi-account AWS (assume a read-only role per account)
+- [ ] OAuth 2.1 for the hosted MCP server
+- [ ] Actual costs from Cost Explorer / Azure Cost Management alongside list-price estimates
+- [ ] GCP provider · Kubernetes idle workloads from metrics-server
 
-## Development
-
-```bash
-pip install -e ".[aws,dev]"
-pytest -q            # 35 tests: core, AWS (moto), Azure + Kubernetes (API fakes), MCP stdio + HTTP, Lambda
-ruff check src tests demo
-```
-
-Costs are on-demand list-price estimates for ranking cost savings opportunities, not invoices. MIT licensed.
+Costs are on-demand list-price estimates for ranking opportunities, not invoices. MIT licensed.
