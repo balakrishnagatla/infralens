@@ -47,6 +47,14 @@ def main(timeout_s: int = 240) -> int:
         print(f"waiting for: {sorted(missing)}", flush=True)
         time.sleep(15)
     print(render_markdown(r))
+    if missing:  # diagnostics: what the cluster actually looked like
+        from kubernetes import client, config
+
+        config.load_kube_config()
+        for p in client.CoreV1Api().list_namespaced_pod("shop").items:
+            for cs in p.status.container_statuses or []:
+                print(f"pod {p.metadata.name}: phase={p.status.phase} restarts={cs.restart_count} "
+                      f"state={cs.state.to_dict()} last={cs.last_state.to_dict()}")
     wrong = [f for f in r.findings if f.resource_id in MUST_NOT and f.category.value != "ownership"]
     crash = next((f for f in r.findings if f.check == "crash_loop"), None)
     correlated = bool(crash and any(s.get("matches_service") for s in crash.evidence.get("suspected_changes", [])))

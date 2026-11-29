@@ -166,3 +166,13 @@ def test_oom_inside_crash_loop_is_reported_as_oom():
     prov = KubernetesProvider(pol, apis={"core": Core(), "apps": Apps(), "discovery": Discovery()}, now=NOW)
     p = pod("w-7d9f-a", "w", statuses=[cstatus("w", 6, waiting="CrashLoopBackOff", last_reason="OOMKilled")])
     assert [f.check for f in prov._pod_alerts(p)] == ["oom_killed"]
+
+
+def test_crash_loop_detected_while_container_is_momentarily_running():
+    """Newer kubelets back off faster, so a crash-looping container is often seen 'running' between exits."""
+    pol = Policy(providers=["kubernetes"])
+    prov = KubernetesProvider(pol, apis={"core": Core(), "apps": Apps(), "discovery": Discovery()}, now=NOW)
+    flapping = pod("p-7d9f-a", "p", statuses=[cstatus("api", 4, last_reason="Error", last_exit=1)])
+    assert [f.check for f in prov._pod_alerts(flapping)] == ["crash_loop"]
+    healthy_restart = pod("q-7d9f-a", "q", statuses=[cstatus("api", 4, last_reason="Completed", last_exit=0)])
+    assert prov._pod_alerts(healthy_restart) == []
