@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Kubernetes provider**: reliability alerts (CrashLoopBackOff, OOMKilled, Pending pods, NotReady nodes) with
+  Deployment-rollout correlation; cost savings (unmounted volume claims, Released volumes, LoadBalancers with no
+  ready backends); ownership gaps for unlabelled workloads; pod log search
+- Read-only RBAC (`deploy/kubernetes/rbac.yaml`) and a broken demo namespace (`demo/k8s`)
+- CI runs a real kind cluster and scans it using only the read-only role
+
 ## 0.1.0 (2026-11-29)
 
 First release.

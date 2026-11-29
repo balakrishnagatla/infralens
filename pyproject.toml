@@ -31,9 +31,10 @@ azure = [
   "azure-mgmt-alertsmanagement>=1.0",
   "azure-mgmt-monitor>=6",
 ]
+k8s = ["kubernetes>=30"]
 ai = ["litellm>=1.40"]
-all = ["infralens-mcp[aws,azure,ai]"]
-dev = ["pytest>=8", "moto[ec2,logs,cloudwatch,cloudtrail,rds,s3,secretsmanager]>=5", "boto3>=1.34", "ruff>=0.5"]
+all = ["infralens-mcp[aws,azure,k8s,ai]"]
+dev = ["pytest>=8", "kubernetes>=30", "moto[ec2,logs,cloudwatch,cloudtrail,rds,s3,secretsmanager]>=5", "boto3>=1.34", "ruff>=0.5"]
 
 [project.scripts]
 infralens = "infralens.cli:main"

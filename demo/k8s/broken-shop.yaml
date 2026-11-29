@@ -1,0 +1,200 @@
+# A deliberately unhealthy demo namespace for infralens' Kubernetes provider.
+#   kubectl apply -f demo/k8s/broken-shop.yaml && ./demo/k8s/make-it-interesting.sh
+# Then: infralens -p kubernetes scan        (clean up: kubectl delete ns shop; kubectl delete pv demo-released)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shop
+---
+# Reliability alert: crash-loops (exits 1 on start)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payment-api
+  namespace: shop
+  labels: { app: payment-api, team: payments, owner: maria, env: prod }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: payment-api } }
+  template:
+    metadata:
+      labels: { app: payment-api, team: payments }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        fsGroup: 65534
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: api
+          image: busybox:1.37
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          command: ["sh", "-c", "echo 'INFO starting payment-api'; echo 'ERROR connection refused orders-db:5432'; exit 1"]
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 32Mi }
+---
+# Reliability alert: OOMKilled (allocates past its memory limit)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: report-worker
+  namespace: shop
+  labels: { app: report-worker }          # ownership gap: no owner/team/env
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: report-worker } }
+  template:
+    metadata:
+      labels: { app: report-worker }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        fsGroup: 65534
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: worker
+          image: busybox:1.37
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          command: ["sh", "-c", "tail /dev/zero"]
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 24Mi }
+---
+# Reliability alert: stuck Pending (asks for more CPU than any node has)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: batch
+  namespace: shop
+  labels: { app: batch, team: data, owner: priya, env: dev }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: batch } }
+  template:
+    metadata:
+      labels: { app: batch }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        fsGroup: 65534
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: batch
+          image: busybox:1.37
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          command: ["sleep", "3600"]
+          resources:
+            requests: { cpu: "64" }
+---
+# Healthy app that keeps its volume mounted (must NOT be reported)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: shop
+  labels: { app: web, team: web, owner: jo, env: prod }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: web } }
+  template:
+    metadata:
+      labels: { app: web }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        fsGroup: 65534
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: web
+          image: busybox:1.37
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          command: ["sh", "-c", "while true; do sleep 30; done"]
+          volumeMounts: [{ name: data, mountPath: /data }]
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: web-data }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: web-data, namespace: shop, labels: { team: web } }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 1Gi } }
+---
+# Cost savings: a claim nothing mounts any more (a finished one-off export used it)
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: old-export, namespace: shop, labels: { team: data } }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 200Gi } }
+---
+apiVersion: batch/v1
+kind: Job
+metadata: { name: export-once, namespace: shop }
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        fsGroup: 65534
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: export
+          image: busybox:1.37
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          command: ["sh", "-c", "echo exported > /out/done"]
+          volumeMounts: [{ name: out, mountPath: /out }]
+      volumes:
+        - name: out
+          persistentVolumeClaim: { claimName: old-export }
+---
+# Cost savings: a volume whose claim gets deleted (Released, disk still bills)
+apiVersion: v1
+kind: PersistentVolume
+metadata: { name: demo-released }
+spec:
+  capacity: { storage: 100Gi }
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: manual
+  hostPath: { path: /tmp/demo-released }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: temp-claim, namespace: shop }
+spec:
+  storageClassName: manual
+  volumeName: demo-released
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 100Gi } }
+---
+# Cost savings: a public load balancer pointing at nothing
+apiVersion: v1
+kind: Service
+metadata: { name: legacy-public, namespace: shop, labels: { team: web } }
+spec:
+  type: LoadBalancer
+  selector: { app: legacy-checkout }
+  ports: [{ port: 80, targetPort: 8080 }]

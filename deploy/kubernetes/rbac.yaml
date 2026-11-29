@@ -1,0 +1,44 @@
+# Least-privilege, read-only access for infralens. No create/update/patch/delete verbs anywhere.
+#   kubectl apply -f deploy/kubernetes/rbac.yaml
+# CI runs the real-cluster test with exactly these permissions.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: infralens
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: infralens
+  namespace: infralens
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: infralens-readonly
+rules:
+  - apiGroups: [""]
+    resources: [pods, nodes, services, persistentvolumeclaims, persistentvolumes]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, replicasets]
+    verbs: [get, list]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: infralens-readonly
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: infralens-readonly
+subjects:
+  - kind: ServiceAccount
+    name: infralens
+    namespace: infralens

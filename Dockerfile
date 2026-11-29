@@ -4,7 +4,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src
-RUN pip install ".[aws,ai]" && useradd -r -u 10001 infralens && mkdir -p /data && chown infralens /data
+RUN pip install ".[aws,k8s,ai]" && useradd -r -u 10001 infralens && mkdir -p /data && chown infralens /data
 ENV INFRALENS_DB=/data/state.db INFRALENS_AUDIT_LOG=/data/audit.jsonl PORT=8080
 USER infralens
 EXPOSE 8080
