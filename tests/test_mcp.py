@@ -6,6 +6,7 @@ import socket
 import sys
 import threading
 import time
+from pathlib import Path
 
 import anyio
 import httpx2 as httpx  # the HTTP client the MCP SDK itself uses
@@ -52,7 +53,7 @@ def test_in_memory_tools_and_scan():
             assert {"morning_check", "investigate"} <= prompts
 
     anyio.run(go)
-    audit = open(os.environ["INFRALENS_AUDIT_LOG"]).read()
+    audit = Path(os.environ["INFRALENS_AUDIT_LOG"]).read_text()
     assert '"tool": "scan"' in audit and '"tool": "acknowledge_finding"' in audit
 
 

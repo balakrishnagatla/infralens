@@ -214,20 +214,14 @@ class BearerAuth:
         await self.app(scope, receive, send)
 
 
-_health_registered = False
+@mcp.custom_route("/healthz", methods=["GET"])
+async def healthz(_request):  # noqa: ANN001
+    from starlette.responses import JSONResponse
+
+    return JSONResponse({"ok": True, "version": __version__})
 
 
 def http_app(bind_host: str = "127.0.0.1"):
-    global _health_registered
-    from starlette.responses import JSONResponse
-
-    if not _health_registered:
-        @mcp.custom_route("/healthz", methods=["GET"])
-        async def healthz(_request):  # noqa: ANN001
-            return JSONResponse({"ok": True, "version": __version__})
-
-        _health_registered = True
-
     try:
         # Bound to all interfaces only inside containers; the bearer token guards every request.
         app = mcp.streamable_http_app(host=bind_host)
