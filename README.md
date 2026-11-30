@@ -87,7 +87,9 @@ pip install -e ".[aws]"
 infralens scan                  # built-in demo environment
 ```
 
-Or install straight from GitHub: `pip install "infralens-mcp[aws,k8s] @ git+https://github.com/balakrishnagatla/infralens"`.
+From PyPI: `pip install "infralens-mcp[aws,k8s]"`, or as a container:
+`docker run -p 127.0.0.1:8080:8080 -e INFRALENS_API_TOKEN=... ghcr.io/balakrishnagatla/infralens:latest`.
+Or straight from GitHub: `pip install "infralens-mcp[aws,k8s] @ git+https://github.com/balakrishnagatla/infralens"`.
 
 **Full local demo against a simulated AWS account** (Docker only):
 
@@ -165,7 +167,7 @@ or cron.
   [least-privilege read-only IAM policy](https://github.com/balakrishnagatla/infralens-modules/tree/main/modules/aws-readonly-role) (shared module, with an explicit Deny on data reads).
 - **Kubernetes:** [`deploy/kubernetes/rbac.yaml`](deploy/kubernetes/rbac.yaml) is a read-only ClusterRole
   (`get`/`list` only).
-- **Container:** non-root image; `docker run -p 127.0.0.1:8080:8080 -e INFRALENS_API_TOKEN=... <image>`.
+- **Container:** non-root, multi-arch image `ghcr.io/balakrishnagatla/infralens` (with SBOM and provenance), published on every release.
 
 ## Safety model
 

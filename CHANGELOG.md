@@ -1,7 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-11-30)
 
+- **Release pipeline**: publishing a GitHub Release builds, tests and publishes `infralens-mcp` to PyPI (trusted
+  publishing, no stored token) and a multi-arch image with SBOM/provenance to `ghcr.io/balakrishnagatla/infralens`
+- GitHub Sponsors button (`.github/FUNDING.yml`)
 - **AWS deploy uses the shared [`aws-readonly-role`](https://github.com/balakrishnagatla/infralens-modules) module**
   (pinned to `aws-readonly-role/v0.1.0`): same read-only permissions plus an explicit Deny on data reads, with only
   infralens's own secrets and state file exempt. `deploy/aws/iam_policy.json` is removed.
