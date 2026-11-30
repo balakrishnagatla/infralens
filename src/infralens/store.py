@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -43,61 +44,81 @@ def default_db() -> Path:
 
 
 class Store:
+    """SQLite state. The MCP server runs tools on worker threads, so each thread gets its own connection
+    (an in-memory database keeps one shared connection, since a second one would be a different database)."""
+
     def __init__(self, path: str | Path | None = None):
         self.path = str(path or default_db())
-        self.db = sqlite3.connect(self.path)
-        self.db.row_factory = sqlite3.Row
+        self._local = threading.local()
+        self._write = threading.RLock()  # one writer at a time; reconcile is read-then-write
+        self._shared: sqlite3.Connection | None = None
+        if self.path == ":memory:":
+            self._shared = self._connect(check_same_thread=False)
         self.db.executescript(SCHEMA)
+
+    def _connect(self, check_same_thread: bool = True) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.path, timeout=30, check_same_thread=check_same_thread)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    @property
+    def db(self) -> sqlite3.Connection:
+        if self._shared is not None:
+            return self._shared
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = self._local.conn = self._connect()
+        return conn
 
     # -- scan reconciliation -------------------------------------------------
     def reconcile(self, findings: list[Finding], scanned_clouds: list[str]) -> tuple[list[str], list[str]]:
         """Upsert current findings; mark vanished ones resolved. Returns (new_ids, resolved_ids)."""
-        now = utcnow().isoformat()
-        current = {f.id: f for f in findings}
-        new_ids: list[str] = []
-        for fid, f in current.items():
-            row = self.db.execute("SELECT status FROM findings WHERE id=?", (fid,)).fetchone()
-            payload = f.model_dump_json()
-            if row is None:
-                self.db.execute(
-                    "INSERT INTO findings VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                    (fid, Status.NEW.value, f.category.value, f.cloud, f.title,
-                     f.est_monthly_cost_usd, now, now, None, None, payload),
-                )
-                new_ids.append(fid)
-            else:
-                status = row["status"]
-                if status in (Status.NEW.value, Status.RESOLVED.value):
-                    status = Status.OPEN.value if status == Status.NEW.value else Status.NEW.value
-                    if row["status"] == Status.RESOLVED.value:
-                        new_ids.append(fid)  # regression: it came back
-                self.db.execute(
-                    "UPDATE findings SET status=?, last_seen=?, resolved_at=NULL, payload=?, "
-                    "est_monthly_cost_usd=?, title=? WHERE id=?",
-                    (status, now, payload, f.est_monthly_cost_usd, f.title, fid),
-                )
-        resolved_ids: list[str] = []
-        if scanned_clouds:
-            q = ",".join("?" * len(scanned_clouds))  # only "?" placeholders; values are bound below
-            rows = self.db.execute(
-                f"SELECT id FROM findings WHERE status != ? AND cloud IN ({q})",  # nosec B608
-                (Status.RESOLVED.value, *scanned_clouds),
-            ).fetchall()
-            for r in rows:
-                if r["id"] not in current:
+        with self._write:
+            now = utcnow().isoformat()
+            current = {f.id: f for f in findings}
+            new_ids: list[str] = []
+            for fid, f in current.items():
+                row = self.db.execute("SELECT status FROM findings WHERE id=?", (fid,)).fetchone()
+                payload = f.model_dump_json()
+                if row is None:
                     self.db.execute(
-                        "UPDATE findings SET status=?, resolved_at=? WHERE id=?",
-                        (Status.RESOLVED.value, now, r["id"]),
+                        "INSERT INTO findings VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                        (fid, Status.NEW.value, f.category.value, f.cloud, f.title,
+                         f.est_monthly_cost_usd, now, now, None, None, payload),
                     )
-                    resolved_ids.append(r["id"])
-        self.db.commit()
-        return new_ids, resolved_ids
-
+                    new_ids.append(fid)
+                else:
+                    status = row["status"]
+                    if status in (Status.NEW.value, Status.RESOLVED.value):
+                        status = Status.OPEN.value if status == Status.NEW.value else Status.NEW.value
+                        if row["status"] == Status.RESOLVED.value:
+                            new_ids.append(fid)  # regression: it came back
+                    self.db.execute(
+                        "UPDATE findings SET status=?, last_seen=?, resolved_at=NULL, payload=?, "
+                        "est_monthly_cost_usd=?, title=? WHERE id=?",
+                        (status, now, payload, f.est_monthly_cost_usd, f.title, fid),
+                    )
+            resolved_ids: list[str] = []
+            if scanned_clouds:
+                q = ",".join("?" * len(scanned_clouds))  # only "?" placeholders; values are bound below
+                rows = self.db.execute(
+                    f"SELECT id FROM findings WHERE status != ? AND cloud IN ({q})",  # nosec B608
+                    (Status.RESOLVED.value, *scanned_clouds),
+                ).fetchall()
+                for r in rows:
+                    if r["id"] not in current:
+                        self.db.execute(
+                            "UPDATE findings SET status=?, resolved_at=? WHERE id=?",
+                            (Status.RESOLVED.value, now, r["id"]),
+                        )
+                        resolved_ids.append(r["id"])
+            self.db.commit()
+            return new_ids, resolved_ids
     def record_scan(self, findings: int, new: int, resolved: int, savings: float) -> None:
-        self.db.execute("INSERT INTO scans(at,findings,new,resolved,monthly_savings_usd) VALUES (?,?,?,?,?)",
-                        (utcnow().isoformat(), findings, new, resolved, savings))
-        self.db.commit()
-
+        with self._write:
+            self.db.execute("INSERT INTO scans(at,findings,new,resolved,monthly_savings_usd) VALUES (?,?,?,?,?)",
+                            (utcnow().isoformat(), findings, new, resolved, savings))
+            self.db.commit()
     # -- queries -------------------------------------------------------------
     def status_of(self, fid: str) -> str | None:
         row = self.db.execute("SELECT status FROM findings WHERE id=?", (fid,)).fetchone()
@@ -121,10 +142,10 @@ class Store:
         return out
 
     def set_status(self, fid: str, status: Status, note: str = "") -> bool:
-        cur = self.db.execute("UPDATE findings SET status=?, note=? WHERE id=?", (status.value, note, fid))
-        self.db.commit()
-        return cur.rowcount > 0
-
+        with self._write:
+            cur = self.db.execute("UPDATE findings SET status=?, note=? WHERE id=?", (status.value, note, fid))
+            self.db.commit()
+            return cur.rowcount > 0
     def suppressed_ids(self) -> set[str]:
         rows = self.db.execute("SELECT id FROM findings WHERE status=?", (Status.SUPPRESSED.value,))
         return {r["id"] for r in rows}

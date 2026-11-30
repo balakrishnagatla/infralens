@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "infralens-mcp"
-version = "0.6.0"
+version = "0.7.0"
 description = "Vendor-neutral platform layer that lets any AI agent discover cloud cost savings and catch reliability issues early, across any cloud, through MCP."
 readme = "README.md"
 license = "MIT"
@@ -33,8 +33,9 @@ azure = [
 ]
 k8s = ["kubernetes>=30"]
 ai = ["litellm>=1.40"]
-all = ["infralens-mcp[aws,azure,k8s,ai]"]
-dev = ["pytest>=8", "kubernetes>=30", "moto[ec2,logs,cloudwatch,cloudtrail,rds,s3,secretsmanager]>=5", "boto3>=1.34", "ruff>=0.5"]
+oauth = ["pyjwt[crypto]>=2.8"]
+all = ["infralens-mcp[aws,azure,k8s,ai,oauth]"]
+dev = ["pytest>=8", "kubernetes>=30", "moto[ec2,logs,cloudwatch,cloudtrail,rds,s3,secretsmanager,dynamodb,sqs,sns]>=5", "boto3>=1.34", "ruff>=0.5", "pyjwt[crypto]>=2.8"]
 
 [project.scripts]
 infralens = "infralens.cli:main"

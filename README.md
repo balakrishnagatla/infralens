@@ -249,6 +249,39 @@ There is no MCP tool to approve, so an agent can't approve its own proposal. Pro
 Right before acting, infralens re-checks the resource is still unused and not protected. Every proposal, decision
 and result is in the audit log.
 
+## Agent policies and sign-in
+
+Decide what each agent may do, in `infralens.yaml`. The first rule whose `match` fits the caller applies:
+
+```yaml
+agents:
+  - match: "intern-*"             # a named key, an OAuth client (oauth:...), or "local" for stdio
+    envs: [dev, staging]          # only sees findings in these environments
+    max_scope: read
+  - match: "oauth:ci-*"
+    allow_tools: [scan, find_cost_savings, savings_report]
+  - match: "*"
+    deny_envs: [prod]             # never sees or acts on production
+    deny_tools: [propose_fix]
+```
+
+Rules can allow or deny tools, cap the scope, limit clouds, and hide findings by environment. Hidden findings
+can't be acknowledged, suppressed or fixed by that agent either. Every refusal is in the audit log with the rule
+that caused it.
+
+**Sign in with your identity provider (OAuth 2.1 / OIDC).** Instead of static keys, the HTTP server can accept
+access tokens from Okta, Entra ID, Auth0, Keycloak or any OIDC provider, as the MCP authorization spec describes:
+
+```bash
+pip install "infralens-mcp[aws,oauth]"
+export INFRALENS_OAUTH_ISSUER=https://login.example.com
+export INFRALENS_OAUTH_AUDIENCE=https://infralens.example.com/mcp
+```
+
+Tokens need the `infralens:read` scope (`infralens:state` to change state). The OAuth client becomes the agent
+(`oauth:<client>`) and the signed-in person becomes `on_behalf_of`, both taken from the signed token. MCP clients
+find the provider through `/.well-known/oauth-protected-resource`. Named keys keep working alongside.
+
 ## Audit log and keys
 
 Give each agent or team its own key, so the audit log can tell them apart:
@@ -331,6 +364,7 @@ pip install -e ".[aws,k8s,dev]" && pytest -q && ruff check src tests demo
 - [x] Agent Guard: plan review for AI-written infrastructure PRs (v0.4)
 - [x] Approved fixes: agent proposes, a person approves in Slack or the CLI (v0.5)
 - [x] Cloud exit report: lock-in score and egress cost (v0.6)
+- [x] Per-agent policies and OAuth / OIDC sign-in (v0.7)
 - [ ] Multi-account AWS (assume a read-only role per account)
 - [ ] OAuth 2.1 for the hosted MCP server
 - [ ] Actual costs from Cost Explorer / Azure Cost Management alongside list-price estimates
