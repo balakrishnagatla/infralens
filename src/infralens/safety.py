@@ -13,7 +13,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .keys import Identity, resolve
+from .identity import Identity
+from .keys import resolve
 from .models import utcnow
 
 _SECRET_KEY = re.compile(r"(pass(word)?|secret|token|api[_-]?key|private[_-]?key|credential|conn(ection)?_?str)", re.I)

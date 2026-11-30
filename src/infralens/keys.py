@@ -17,24 +17,15 @@ import json
 import os
 import re
 import secrets
-from dataclasses import dataclass
 from pathlib import Path
 
+from . import oauth
+from .identity import Identity
 from .models import utcnow
 
 SCOPES = ("read", "state")
 PREFIX = "ilk_"
 _NAME = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,62}$")
-
-
-@dataclass(frozen=True)
-class Identity:
-    name: str
-    scope: str
-    on_behalf_of: str | None = None  # set only from a verified source (an OAuth token)
-
-    def allows(self, writes: bool) -> bool:
-        return self.scope == "state" or not writes
 
 
 def _hash(token: str) -> str:
@@ -96,8 +87,6 @@ def list_keys() -> list[dict]:
 
 
 def auth_configured() -> bool:
-    from . import oauth
-
     return bool(os.environ.get("INFRALENS_API_TOKEN")) or bool(load_keys()) or oauth.configured()
 
 
@@ -105,8 +94,6 @@ def resolve(token: str) -> Identity | None:
     """Map a presented bearer token to its identity, or None. Constant-time comparisons throughout."""
     if not token:
         return None
-    from . import oauth
-
     if oauth.looks_like_jwt(token) and oauth.configured():
         return oauth.verify(token)
     found: Identity | None = None

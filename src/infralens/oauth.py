@@ -21,6 +21,8 @@ import time
 import urllib.request
 from typing import Any
 
+from .identity import Identity
+
 ALGORITHMS = ["RS256", "RS384", "RS512", "PS256", "ES256", "ES384"]
 _cache: dict[str, Any] = {}
 
@@ -80,8 +82,6 @@ def _scopes(claims: dict[str, Any]) -> set[str]:
 
 def verify(token: str):
     """Return an Identity for a valid token, else None. Never raises."""
-    from .keys import Identity
-
     if not configured() or not looks_like_jwt(token):
         return None
     try:
