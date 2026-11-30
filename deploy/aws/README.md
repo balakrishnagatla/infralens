@@ -14,7 +14,7 @@ tofu init
 tofu apply -var deploy_server=false -var deploy_agent=false
 
 # 2) Build and push both images (ECR tags are immutable, so use a new TAG for every release)
-ACCOUNT=$(aws sts get-caller-identity --query Account --output text); REGION=us-east-1; TAG=0.7.0
+ACCOUNT=$(aws sts get-caller-identity --query Account --output text); REGION=us-east-1; TAG=0.7.1
 aws ecr get-login-password --region $REGION | docker login --username AWS --password-stdin $ACCOUNT.dkr.ecr.$REGION.amazonaws.com
 docker build -t $(tofu output -raw ecr_server_repo):$TAG -f ../../Dockerfile ../.. && docker push $(tofu output -raw ecr_server_repo):$TAG
 docker build -t $(tofu output -raw ecr_agent_repo):$TAG  -f ../../Dockerfile.lambda ../.. && docker push $(tofu output -raw ecr_agent_repo):$TAG

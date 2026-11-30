@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.1 (2026-11-30)
 
 From the first live test on a real AWS account (scan, exit report, Agent Guard and an approved fix all worked):
 
