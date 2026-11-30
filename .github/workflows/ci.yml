@@ -42,6 +42,7 @@ jobs:
           scanners: misconfig,secret
           severity: HIGH,CRITICAL
           exit-code: "1"
+          skip-dirs: tests/fixtures   # deliberately insecure plans that Agent Guard must catch
 
   lambda-image:
     runs-on: ubuntu-latest
