@@ -127,7 +127,7 @@ infralens -p kubernetes scan                                           # uses yo
 ```bash
 claude mcp add infralens -- infralens serve                                  # local
 claude mcp add --transport http infralens https://<your-host>/mcp \
-  --header "Authorization: Bearer $INFRALENS_API_TOKEN"                      # hosted
+  --header "Authorization: Bearer $INFRALENS_KEY"                            # hosted, a named key
 ```
 
 **ChatGPT:** host it ([Deploy](#deploy)), then add the `/mcp` URL as a custom connector in Developer Mode.
@@ -175,6 +175,35 @@ or cron.
   (`get`/`list` only).
 - **Container:** non-root, multi-arch image `ghcr.io/balakrishnagatla/infralens` (with SBOM and provenance), published on every release.
 
+## Audit log and keys
+
+Give each agent or team its own key, so the audit log can tell them apart:
+
+```bash
+infralens keys create claude-desktop             # read-only tools (default scope)
+infralens keys create sre-team --scope state     # can also acknowledge/suppress findings
+infralens keys list
+infralens keys revoke claude-desktop
+```
+
+The key is shown once; only its SHA-256 hash is stored (`~/.infralens/keys.json`, or the same JSON in
+`INFRALENS_KEYS` for containers). Clients send it as `Authorization: Bearer <key>`, and may add
+`X-Infralens-On-Behalf-Of: <person>` to name the human they act for. The shared `INFRALENS_API_TOKEN` still
+works as a key named `default`. A read-scope key that calls a state-changing tool is refused, and the refusal is
+logged.
+
+```bash
+infralens audit                          # who called what, newest last
+infralens audit --actor claude-desktop --since 24h
+infralens audit --denied                 # calls refused for lack of scope
+infralens audit verify                   # OK: 1,204 records, chain intact. Last hash: 74d9…
+infralens audit export > audit.jsonl     # JSON lines for your SIEM
+```
+
+Each record carries the previous record's hash. Editing, deleting or reordering a line breaks the chain at that
+line. To also catch the newest lines being cut off, keep the last hash from `verify` somewhere else (a ticket, a
+daily report) or ship the log to append-only storage.
+
 ## Safety model
 
 - **Read-only.** Providers only call describe/list/get APIs, and the shipped IAM policy and RBAC role enforce it.
@@ -182,9 +211,12 @@ or cron.
 - **Suggest, never apply.** Actions are returned as commands for a human to run.
 - **Secrets never reach the AI.** Passwords, tokens, keys, JWTs and connection strings are masked in evidence,
   log results and LLM prompts.
-- **Everything is audited.** Every tool call is written to `~/.infralens/audit.jsonl`.
-- **Locked-down HTTP.** Refuses to start without a token, compares it in constant time, and binds to
-  `127.0.0.1` unless told otherwise.
+- **Everything is audited, and you know which agent did it.** Every tool call is written to
+  `~/.infralens/audit.jsonl` with the key name, the MCP client and its version, and an optional on-behalf-of
+  person. Records are hash-chained, so `infralens audit verify` catches any edit or deleted line.
+  See [Audit log and keys](#audit-log-and-keys).
+- **Locked-down HTTP.** Refuses to start without a key, compares keys in constant time, stores only their
+  hashes, and binds to `127.0.0.1` unless told otherwise.
 - **Supply chain.** CodeQL, Bandit, pip-audit and Trivy on every PR; third-party Actions pinned to commit SHAs;
   Dependabot; protected `main`. See [SECURITY.md](SECURITY.md).
 

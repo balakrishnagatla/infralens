@@ -8,13 +8,13 @@
     "source": "github"
   },
   "websiteUrl": "https://github.com/balakrishnagatla/infralens/wiki",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "packages": [
     {
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "infralens-mcp",
-      "version": "0.2.1",
+      "version": "0.3.0",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"
@@ -47,6 +47,12 @@
         {
           "name": "INFRALENS_POLICY",
           "description": "Path to a policy file (thresholds, owners, suppressions).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "INFRALENS_ACTOR",
+          "description": "Name recorded as the actor in the audit log for local (stdio) calls. Defaults to local.",
           "isRequired": false,
           "isSecret": false
         }
