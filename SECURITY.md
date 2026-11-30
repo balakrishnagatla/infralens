@@ -13,7 +13,7 @@ Especially in scope:
 - any code path that can **change** cloud resources (infralens must only read)
 - secrets (keys, tokens, passwords, connection strings) reaching an LLM, a report, or the audit log unmasked
 - bypassing the HTTP bearer-token check, or the server starting without a token
-- IAM permissions in `deploy/aws/iam_policy.json` broader than the code needs
+- IAM permissions in the `aws-readonly-role` module (infralens-modules) broader than the code needs
 
 ## Supported versions
 

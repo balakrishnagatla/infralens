@@ -1,4 +1,4 @@
-"""AWS provider (read-only). Needs only the IAM permissions in deploy/aws/iam_policy.json.
+"""AWS provider (read-only). Needs only the IAM permissions in the aws-readonly-role module (infralens-modules).
 
 Works against real AWS, LocalStack (set AWS_ENDPOINT_URL) and moto (tests).
 """
