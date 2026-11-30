@@ -1,7 +1,8 @@
 name: release
 
 # Publishing a GitHub Release (tag vX.Y.Z) builds and tests the package, publishes it to PyPI with
-# trusted publishing (no API token stored anywhere), and pushes a multi-arch image to GHCR.
+# trusted publishing (no API token stored anywhere), pushes a multi-arch image to GHCR, and lists the
+# release in the official MCP Registry (GitHub OIDC, no token).
 on:
   release:
     types: [published]
@@ -77,3 +78,29 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           provenance: true
           sbom: true
+
+  mcp-registry:
+    needs: pypi
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install mcp-publisher
+        run: curl -sSfL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" | tar xz mcp-publisher
+      - name: Set server.json version from the tag
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          jq --arg v "$v" '.version = $v | .packages[].version = $v' server.json > server.tmp && mv server.tmp server.json
+      - name: Wait for the new version on PyPI
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          for i in $(seq 1 30); do
+            curl -sSf "https://pypi.org/pypi/infralens-mcp/$v/json" >/dev/null && exit 0
+            sleep 10
+          done
+          echo "::error::infralens-mcp $v not visible on PyPI"; exit 1
+      - run: ./mcp-publisher validate
+      - run: ./mcp-publisher login github-oidc
+      - run: ./mcp-publisher publish

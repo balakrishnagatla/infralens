@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "infralens-mcp"
-version = "0.2.0"
+version = "0.2.1"
 description = "Vendor-neutral platform layer that lets any AI agent discover cloud cost savings and catch reliability issues early, across any cloud, through MCP."
 readme = "README.md"
 license = "MIT"
@@ -38,6 +38,7 @@ dev = ["pytest>=8", "kubernetes>=30", "moto[ec2,logs,cloudwatch,cloudtrail,rds,s
 
 [project.scripts]
 infralens = "infralens.cli:main"
+infralens-mcp = "infralens.cli:main"  # so `uvx infralens-mcp serve` works
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/infralens"]

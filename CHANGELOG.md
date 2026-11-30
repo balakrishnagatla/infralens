@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1 (2026-11-30)
+
+- **Listed in the official [MCP Registry](https://registry.modelcontextprotocol.io)** as
+  `io.github.balakrishnagatla/infralens`: `server.json`, README ownership marker, and a release job that publishes
+  each version with GitHub OIDC (no token). CI validates `server.json` on every PR
+- `infralens-mcp` command alias, so MCP clients can run `uvx infralens-mcp serve`
+
 ## 0.2.0 (2026-11-30)
 
 - **Release pipeline**: publishing a GitHub Release builds, tests and publishes `infralens-mcp` to PyPI (trusted

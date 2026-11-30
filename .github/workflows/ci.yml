@@ -133,3 +133,18 @@ jobs:
         run: python demo/mcp_client_demo.py http://localhost:8080/mcp change-me-local-demo
       - if: always()
         run: docker compose logs --no-color | tail -100
+
+  mcp-registry:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: server.json matches the package
+        run: |
+          name=$(jq -r .name server.json)
+          grep -q "mcp-name: $name" README.md || { echo "::error::README is missing 'mcp-name: $name'"; exit 1; }
+          ver=$(python3 -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          [ "$(jq -r .version server.json)" = "$ver" ] || { echo "::error::server.json version != pyproject $ver"; exit 1; }
+      - name: Validate server.json against the registry schema
+        run: |
+          curl -sSfL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" | tar xz mcp-publisher
+          ./mcp-publisher validate
