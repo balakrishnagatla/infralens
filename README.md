@@ -190,7 +190,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
-      - uses: balakrishnagatla/infralens-agent-guard@v1
+      - uses: balakrishnagatla/infralens-agent-guard@v1.0.0
         with: { working-directory: infra }
 ```
 
