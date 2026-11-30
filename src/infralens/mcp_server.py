@@ -16,7 +16,7 @@ except ImportError:  # pragma: no cover - SDK v1
     from mcp.server.fastmcp import FastMCP as MCPServer  # type: ignore[no-redef]
 from mcp.types import ToolAnnotations
 
-from . import __version__
+from . import __version__, safety
 from .engine import Engine
 from .keys import auth_configured, resolve
 from .policy import load_policy
@@ -56,6 +56,18 @@ def _slim(f: Any) -> dict:
 
 
 mcp = MCPServer("infralens", instructions=INSTRUCTIONS, version=__version__)
+
+
+def _rule_for(actor: str):
+    return engine().policy.agent_rule(actor)
+
+
+def _finding(fid: str) -> dict | None:
+    return next((f for f in engine().store.list() if f["id"] == fid), None)
+
+
+safety.agent_rules = _rule_for
+safety.finding_lookup = _finding
 
 
 @mcp.tool(annotations=RO)
@@ -215,6 +227,22 @@ def list_fixes(status: str | None = None, ctx: Context | None = None) -> dict:
     return {"count": len(rows), "fixes": rows}
 
 
+@mcp.custom_route("/.well-known/oauth-protected-resource", methods=["GET"])
+async def oauth_metadata(request):  # noqa: ANN001
+    from starlette.responses import JSONResponse
+
+    from . import oauth
+
+    if not oauth.configured():
+        return JSONResponse({"error": "OAuth is not configured"}, status_code=404)
+    return JSONResponse(oauth.protected_resource_metadata())
+
+
+@mcp.custom_route("/.well-known/oauth-protected-resource/mcp", methods=["GET"])
+async def oauth_metadata_mcp(request):  # noqa: ANN001
+    return await oauth_metadata(request)
+
+
 @mcp.custom_route("/slack/actions", methods=["POST"])
 async def slack_actions(request):  # noqa: ANN001
     """Slack interactivity endpoint for Approve/Reject buttons. Authenticated by Slack's request signature
@@ -272,7 +300,11 @@ class BearerAuth:
         self.app = app
 
     async def __call__(self, scope, receive, send):
+        from . import oauth
+
         open_paths = {"/healthz"} | ({"/slack/actions"} if os.environ.get("SLACK_SIGNING_SECRET") else set())
+        if oauth.configured():
+            open_paths |= {"/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"}
         if scope["type"] == "http" and scope.get("path") not in open_paths:
             headers = dict(scope.get("headers") or [])
             got = headers.get(b"authorization", b"").decode("latin-1")
@@ -288,9 +320,11 @@ class BearerAuth:
                     scope = {**scope, "headers": [*(scope.get("headers") or []),
                                                   (b"authorization", f"Bearer {token}".encode())]}
             if ident is None:
+                challenge = (f'Bearer resource_metadata="{oauth.metadata_url()}"' if oauth.configured()
+                             else "Bearer")
                 await send({"type": "http.response.start", "status": 401,
                             "headers": [(b"content-type", b"application/json"),
-                                        (b"www-authenticate", b"Bearer")]})
+                                        (b"www-authenticate", challenge.encode())]})
                 await send({"type": "http.response.body", "body": b'{"error":"unauthorized"}'})
                 return
         await self.app(scope, receive, send)
@@ -311,8 +345,9 @@ def http_app(bind_host: str = "127.0.0.1"):
         app = mcp.streamable_http_app()
     if not auth_configured():
         if os.environ.get("INFRALENS_ALLOW_NO_AUTH") != "1":
-            raise SystemExit("Refusing to serve HTTP without a key: run `infralens keys create <name>` or set "
-                             "INFRALENS_API_TOKEN (INFRALENS_ALLOW_NO_AUTH=1 for local testing only).")
+            raise SystemExit("Refusing to serve HTTP without a key: run `infralens keys create <name>`, set "
+                             "INFRALENS_API_TOKEN, or configure OAuth (INFRALENS_OAUTH_ISSUER + "
+                             "INFRALENS_OAUTH_AUDIENCE). INFRALENS_ALLOW_NO_AUTH=1 is for local testing only.")
         return app
     return BearerAuth(app)
 

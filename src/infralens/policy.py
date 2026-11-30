@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import os
+from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, Field
@@ -32,6 +33,38 @@ class OwnershipPolicy(BaseModel):
     required_tags: list[str] = Field(default_factory=lambda: ["owner", "team", "env"])
 
 
+class AgentRule(BaseModel):
+    """What one agent (or a group, by glob) may do. The first rule whose `match` fits the caller applies.
+
+    `match` is compared with the caller's identity: a named key (`claude-desktop`), an OAuth client
+    (`oauth:my-agent`), or `local` for stdio. No matching rule = no extra limits.
+    """
+
+    match: str
+    allow_tools: list[str] | None = None        # None = every tool
+    deny_tools: list[str] = Field(default_factory=list)
+    max_scope: Literal["read", "state"] = "state"
+    providers: list[str] | None = None          # only these clouds
+    envs: list[str] | None = None               # only findings in these environments
+    deny_envs: list[str] = Field(default_factory=list)  # e.g. ["prod"]: never see or act on these
+
+    def matches(self, actor: str) -> bool:
+        return fnmatchcase(actor, self.match)
+
+    def allows_tool(self, tool: str) -> bool:
+        if tool in self.deny_tools:
+            return False
+        return self.allow_tools is None or tool in self.allow_tools
+
+    def allows_finding(self, f: dict[str, Any]) -> bool:
+        env = (f.get("env") or "").lower()
+        if env and env in {e.lower() for e in self.deny_envs}:
+            return False
+        if self.envs is not None and env not in {e.lower() for e in self.envs}:
+            return False
+        return self.providers is None or f.get("cloud") in self.providers
+
+
 class Policy(BaseModel):
     providers: list[str] = Field(default_factory=lambda: ["mock"])
     regions: list[str] = Field(default_factory=lambda: ["us-east-1"])
@@ -45,6 +78,10 @@ class Policy(BaseModel):
     incidents: IncidentPolicy = Field(default_factory=IncidentPolicy)
     ownership: OwnershipPolicy = Field(default_factory=OwnershipPolicy)
     provider_options: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    agents: list[AgentRule] = Field(default_factory=list)
+
+    def agent_rule(self, actor: str) -> AgentRule | None:
+        return next((r for r in self.agents if r.matches(actor)), None)
 
     def is_ignored(self, tags: dict[str, str]) -> bool:
         for key, values in self.ignore_tags.items():

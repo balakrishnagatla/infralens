@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.0 (2026-11-30)
+
+- **Per-agent policies** (`agents:` in `infralens.yaml`): match an agent by key name, OAuth client or `local`
+  (globs allowed), then allow or deny tools, cap the scope at read, limit clouds, and only show findings in some
+  environments or never in others (e.g. prod). Hidden findings can't be acknowledged, suppressed or fixed, totals
+  stay consistent, and every refusal is audited with the rule that caused it
+- **OAuth 2.1 / OIDC sign-in** for the HTTP server (`[oauth]` extra): validates JWT access tokens from your
+  identity provider (issuer, audience, expiry, signature via JWKS discovery, HTTPS only, asymmetric algorithms
+  only), requires `infralens:read` / `infralens:state` scopes, and serves RFC 9728 protected resource metadata
+  with a `resource_metadata` challenge on 401
+- The OAuth client is recorded as the agent (`oauth:<client>`) and the person as a **verified** `on_behalf_of`,
+  which a client-supplied header can no longer override
+
 ## 0.6.0 (2026-11-30)
 
 - **Cloud exit report** (`infralens exit-report`, `exit_report` MCP tool): a 0-100 lock-in score from the live

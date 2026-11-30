@@ -13,7 +13,8 @@ Especially in scope:
 - any code path that can **change** cloud resources without a person approving it, or outside the three approved-fix actions
 - an agent approving its own fix, a forged or replayed Slack approval, or a fix running twice
 - secrets (keys, tokens, passwords, connection strings) reaching an LLM, a report, or the audit log unmasked
-- bypassing the HTTP key check, a read-scope key changing state, or the server starting without a key
+- bypassing the HTTP key check or OAuth token validation, a read-scope caller changing state, or the server starting without a key
+- an agent policy rule being bypassed (a denied tool running, a hidden environment's findings being returned or changed)
 - forging, editing or removing audit records without `infralens audit verify` noticing
 - IAM permissions in the `aws-readonly-role` module (infralens-modules) broader than the code needs
 

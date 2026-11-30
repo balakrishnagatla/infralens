@@ -138,31 +138,102 @@ def caller(ctx: Any) -> dict[str, Any]:
         else:
             who.update(actor=ident.name, scope=ident.scope)
         obo = h.get("x-infralens-on-behalf-of")
-        if obo:
+        if ident is not None and ident.on_behalf_of:
+            who["on_behalf_of"] = ident.on_behalf_of[:120]  # from a signed token
+            who["on_behalf_of_verified"] = True
+        elif obo:
             who["on_behalf_of"] = obo[:120]  # claimed by the client, recorded as given
     return who
+
+
+# Set by the MCP server: how to read the agent rules and look up a finding (for finding_id arguments).
+def _no_rule(actor: str) -> Any:
+    return None
+
+
+def _no_finding(fid: str) -> dict | None:
+    return None
+
+
+agent_rules: Callable[[str], Any] = _no_rule
+finding_lookup: Callable[[str], dict | None] = _no_finding
+
+
+FINDING_LISTS = ("findings", "incidents", "savings")
+
+
+def _apply_rule(rule: Any, result: Any) -> Any:
+    """Hide findings an agent rule doesn't allow, wherever a tool returns finding lists, and keep the
+    totals that describe those lists consistent."""
+    if rule is None or not isinstance(result, dict):
+        return result
+    out, hidden = dict(result), 0
+    for key in FINDING_LISTS:
+        items = out.get(key)
+        if isinstance(items, list):
+            kept = [f for f in items if not isinstance(f, dict) or rule.allows_finding(f)]
+            hidden += len(items) - len(kept)
+            out[key] = kept
+    if not hidden:
+        return result
+    out["hidden_by_agent_policy"] = hidden
+    if "count" in out and isinstance(out.get("findings"), list):
+        out["count"] = len(out["findings"])
+    if isinstance(out.get("summary"), dict):
+        sm = dict(out["summary"])
+        inc, sav = out.get("incidents") or [], out.get("savings") or []
+        monthly = round(sum(float(f.get("est_monthly_cost_usd") or 0) for f in sav), 2)
+        sm.update(reliability_alerts=len(inc), savings_opportunities=len(sav), monthly_savings_usd=monthly,
+                  annual_savings_usd=round(monthly * 12),
+                  discoveries=len(inc) + len(sav) + int(sm.get("ownership_gaps") or 0))
+        out["summary"] = sm
+    return out
 
 
 def audited(tool_name: str, writes: bool = False) -> Callable:
     """Decorator: log every tool call (who, which client, args, outcome, duration) to the audit log.
 
-    Tools that change infralens state pass `writes=True`; a key with the "read" scope is refused (and the
-    refusal is logged)."""
+    Tools that change infralens state pass `writes=True`; a key with the "read" scope is refused. Agent rules from
+    the policy (`agents:`) can further deny tools, cap the scope, and hide findings by cloud or environment. Every
+    refusal is logged."""
 
     def deco(fn: Callable) -> Callable:
         @functools.wraps(fn)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
             ctx = kwargs.get("ctx")
             who = caller(ctx)
+            rule = agent_rules(who["actor"])
+            if rule is not None:
+                who["rule"] = rule.match
+                if rule.max_scope == "read":
+                    who["scope"] = "read"
             logged_args = {k: v for k, v in kwargs.items() if k != "ctx"}
             base = {"tool": tool_name, **who, "args": logged_args}
+
+            def refuse(reason: str, message: str) -> dict:
+                write_audit({**base, "ok": False, "denied": True, "error": reason, "ms": 0})
+                return {"error": message}
+
+            if rule is not None and not rule.allows_tool(tool_name):
+                return refuse(f"agent rule {rule.match!r} denies {tool_name}",
+                              f"{tool_name} isn't allowed for '{who['actor']}' by the infralens agent policy.")
             if not Identity(who["actor"], who["scope"]).allows(writes):
-                write_audit({**base, "ok": False, "denied": True, "error": "scope 'read' cannot change state",
-                             "ms": 0})
-                return {"error": f"Key '{who['actor']}' has the read scope; {tool_name} needs the state scope."}
+                return refuse(f"scope '{who['scope']}' cannot change state",
+                              f"Key '{who['actor']}' has the read scope; {tool_name} needs the state scope.")
+            if rule is not None and kwargs.get("finding_id"):
+                f = finding_lookup(kwargs["finding_id"])
+                if f is not None and not rule.allows_finding(f):
+                    return refuse(f"agent rule {rule.match!r} hides this finding",
+                                  "That finding is outside what this agent may see or act on.")
+            if rule is not None and rule.providers is not None and "providers" in kwargs:
+                allowed = [p for p in (kwargs.get("providers") or rule.providers) if p in rule.providers]
+                if not allowed:
+                    return refuse(f"agent rule {rule.match!r} limits providers to {rule.providers}",
+                                  f"This agent may only use: {', '.join(rule.providers)}.")
+                kwargs["providers"] = allowed
             t0 = time.monotonic()
             try:
-                result = fn(*args, **kwargs)
+                result = _apply_rule(rule, fn(*args, **kwargs))
                 write_audit({**base, "ok": True, "ms": round((time.monotonic() - t0) * 1000)})
                 return result
             except Exception as exc:  # noqa: BLE001
