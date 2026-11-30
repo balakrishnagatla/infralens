@@ -113,6 +113,16 @@ INFRALENS_PROVIDERS=aws INFRALENS_REGIONS=us-east-1 infralens scan     # uses yo
 infralens -p kubernetes scan                                           # uses your current kubeconfig context
 ```
 
+Trying it in **AWS CloudShell**? CloudShell's built-in Python is older than 3.10 and the home folder holds only
+1 GB, so install into `/tmp` (cleared when the session ends):
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh && export PATH="$HOME/.local/bin:$PATH"
+export UV_CACHE_DIR=/tmp/uv UV_PYTHON_INSTALL_DIR=/tmp/uv-python
+uv venv --python 3.12 /tmp/il && source /tmp/il/bin/activate && uv pip install "infralens-mcp[aws]"
+INFRALENS_PROVIDERS=aws INFRALENS_REGIONS=$AWS_REGION infralens scan
+```
+
 ## Connect your AI
 
 **Claude Desktop** (`claude_desktop_config.json`):

@@ -11,6 +11,15 @@ from .providers.base import Provider
 from .safety import mask
 from .store import Store
 
+EXTRAS = {"aws": "aws", "azure": "azure", "kubernetes": "k8s"}
+
+
+def _explain(provider: str, exc: Exception) -> str:
+    """One readable line for a provider failure; a missing optional package says how to install it."""
+    if isinstance(exc, ModuleNotFoundError) and provider in EXTRAS:
+        return (f"the {exc.name} package is not installed. "
+                f'Install it with: pip install "infralens-mcp[{EXTRAS[provider]}]"')
+    return f"{type(exc).__name__}: {exc}"
 
 class Engine:
     def __init__(self, policy: Policy, store: Store | None = None,
@@ -111,7 +120,7 @@ class Engine:
                 if "ownership" in categories:
                     findings += self._ownership(prov)
             except Exception as exc:  # noqa: BLE001  one broken cloud must not break the scan
-                errors.append(f"{name}: {type(exc).__name__}: {exc}")
+                errors.append(f"{name}: {_explain(name, exc)}")
         findings = [self._enrich(f) for f in findings if not self.policy.is_ignored(f.tags)]
         suppressed = self.store.suppressed_ids()
         findings = [f for f in findings if f.id not in suppressed]
@@ -155,7 +164,7 @@ class Engine:
                 items += got
                 notes += [f"{name}: {x}" for x in n]
             except Exception as exc:  # noqa: BLE001
-                notes.append(f"{name}: {type(exc).__name__}: {exc}")
+                notes.append(f"{name}: {_explain(name, exc)}")
         return build(items, notes)
 
     def acknowledge(self, fid: str, note: str = "") -> bool:

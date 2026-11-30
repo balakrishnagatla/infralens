@@ -152,3 +152,12 @@ def test_correlation_prefers_changes_before_the_alert_and_words_after_correctly(
     e._correlate([inc], [after, before])
     assert [s["action"] for s in inc.evidence["suspected_changes"]] == ["CreateLogGroup", "CreateLogStream"]
     assert _when(-1.0) == "1.0 min after it started" and _when(8.0) == "8.0 min before it started"
+
+
+def test_missing_cloud_package_says_how_to_install():
+    from infralens.engine import _explain
+
+    msg = _explain("aws", ModuleNotFoundError("No module named 'boto3'", name="boto3"))
+    assert 'pip install "infralens-mcp[aws]"' in msg and "boto3" in msg
+    assert _explain("kubernetes", ModuleNotFoundError("x", name="kubernetes")).endswith('"infralens-mcp[k8s]"')
+    assert _explain("aws", ValueError("boom")) == "ValueError: boom"
