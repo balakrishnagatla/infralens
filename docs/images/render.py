@@ -4,6 +4,8 @@
 
 client_output.txt: output of demo/mcp_client_demo.py against the docker-compose demo
 report.md:         output of `infralens -p mock daily --out report.md`
+
+    python docs/images/render.py --brand     # just architecture.png and social-preview.png
 Needs: pip install playwright markdown  (uses a local Chrome/Chromium)
 """
 
@@ -25,8 +27,8 @@ ARCH = """
 <div class="arch">
   <div class="col">
     <div class="h">Any cloud</div>
-    <div class="chip">AWS</div><div class="chip">Azure <span>beta</span></div>
-    <div class="chip">mock / demo</div><div class="chip dim">GCP · Kubernetes · …</div>
+    <div class="chip">AWS</div><div class="chip">Kubernetes</div>
+    <div class="chip">Azure <span>beta</span></div><div class="chip dim">GCP · …</div>
   </div>
   <div class="arrow">➜</div>
   <div class="core">
@@ -149,18 +151,22 @@ def hero(monthly: str, annual: str, alerts: str, gaps: str) -> str:
     return page(body, css, 1200)
 
 
-def social(monthly: str, alerts: str, gaps: str) -> str:
+# Facts from real runs (wiki: Real Infrastructure Testing), not the simulated demo.
+REAL_RESULTS = [("5 / 5", "found on a real AWS account"),
+                ("7 / 7", "found on a real Kubernetes cluster"),
+                ("0", "write permissions needed")]
+
+
+def social() -> str:
+    stats = "".join(f'<div class="s"><div class="n">{n}</div><div class="l">{lbl}</div></div>'
+                    for n, lbl in REAL_RESULTS)
     body = f"""
 <div class="tag">Open source · MCP server · Platform engineering</div>
 <h1>infralens</h1>
 <p class="sub">Discover <b>cloud cost savings</b> and catch <b>reliability issues early</b>,<br>
 across any cloud, through any AI.</p>
-<div class="row">
-  <div class="s"><div class="n">{monthly}</div><div class="l">cost savings / month</div></div>
-  <div class="s"><div class="n">{alerts}</div><div class="l">reliability alerts</div></div>
-  <div class="s"><div class="n">{gaps}</div><div class="l">ownership gaps</div></div>
-</div>
-<div class="flow"><span>AWS · Azure · GCP</span><b>→ infralens →</b><span>Claude · ChatGPT · Cursor · Ollama</span></div>
+<div class="row">{stats}</div>
+<div class="flow"><span>AWS · Kubernetes · Azure</span><b>→ infralens →</b><span>Claude · ChatGPT · Cursor · local models</span></div>
 <div class="foot">Read-only · secrets masked · audited &nbsp;&nbsp;|&nbsp;&nbsp; <b>github.com/balakrishnagatla/infralens</b></div>"""
     css = (f"body{{background:radial-gradient(900px 500px at 0% 0%,#16467a,{NAVY});padding:44px 56px;height:640px;"
            f"display:flex;flex-direction:column;gap:18px}} .tag{{color:{TEAL};font-weight:700;letter-spacing:.12em;"
@@ -186,6 +192,11 @@ def shoot(pw, html_doc: str, name: str, width: int, height: int | None = None) -
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--brand"]:  # images that need no demo output
+        with sync_playwright() as pw:
+            shoot(pw, architecture(), "architecture.png", 1200)
+            shoot(pw, social(), "social-preview.png", 1280, 640)
+        sys.exit(0)
     client, rep = Path(sys.argv[1]).read_text(), Path(sys.argv[2]).read_text()
     first = next(ln for ln in client.splitlines() if ln.startswith("DISCOVERIES"))
     monthly = f"${float(first.split('available=$')[1].split('/mo')[0]):,.2f}"
@@ -197,4 +208,4 @@ if __name__ == "__main__":
         shoot(pw, terminal("\n".join(client.splitlines()[:16])), "mcp-scan.png", 1240)
         shoot(pw, report(rep), "daily-discoveries.png", 1240)
         shoot(pw, hero(monthly, annual, alerts, gaps), "linkedin-hero.png", 1200, 1200)
-        shoot(pw, social(monthly, alerts, gaps), "social-preview.png", 1280, 640)
+        shoot(pw, social(), "social-preview.png", 1280, 640)
