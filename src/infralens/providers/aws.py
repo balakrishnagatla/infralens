@@ -389,6 +389,111 @@ class AWSProvider(Provider):
                 continue
         return sorted(out, key=lambda c: c.at, reverse=True)
 
+    # -- inventory for the cloud exit report -----------------------------------
+    def inventory(self) -> tuple[list[dict], list[str]]:
+        items: list[dict] = []
+        notes: list[str] = []
+
+        def add(region, rtype, rid, **kw):
+            items.append({"cloud": "aws", "region": region, "resource_type": rtype, "resource_id": rid, **kw})
+
+        def safe(label, fn):
+            try:
+                fn()
+            except Exception as exc:  # noqa: BLE001 - one service must not break the report
+                code = getattr(exc, "response", {}).get("Error", {}).get("Code", type(exc).__name__)
+                notes.append(f"{label}: {code}")
+
+        for region in self.regions:
+            ec2 = self._client("ec2", region)
+
+            def instances(ec2=ec2, region=region):
+                for page in ec2.get_paginator("describe_instances").paginate():
+                    for res in page["Reservations"]:
+                        for i in res["Instances"]:
+                            if i["State"]["Name"] != "terminated":
+                                add(region, "ec2_instance", i["InstanceId"], engine=i.get("InstanceType"))
+
+            def volumes(ec2=ec2, region=region):
+                for page in ec2.get_paginator("describe_volumes").paginate():
+                    for v in page["Volumes"]:
+                        add(region, "ebs_volume", v["VolumeId"], size_gb=float(v.get("Size", 0)))
+
+            def rds(region=region):
+                c = self._client("rds", region)
+                for d in c.describe_db_instances().get("DBInstances", []):
+                    if d.get("DBClusterIdentifier"):
+                        continue  # counted with its cluster
+                    add(region, "rds_instance", d["DBInstanceIdentifier"], engine=d.get("Engine"),
+                        size_gb=float(d.get("AllocatedStorage") or 0))
+                for cl in c.describe_db_clusters().get("DBClusters", []):
+                    add(region, "rds_cluster", cl["DBClusterIdentifier"], engine=cl.get("Engine"),
+                        size_gb=float(cl.get("AllocatedStorage") or 0))
+
+            def dynamodb(region=region):
+                c = self._client("dynamodb", region)
+                for page in c.get_paginator("list_tables").paginate():
+                    for t in page["TableNames"]:
+                        size = c.describe_table(TableName=t)["Table"].get("TableSizeBytes", 0)
+                        add(region, "dynamodb_table", t, size_gb=round(size / 1e9, 3))
+
+            def simple(service, rtype, call, key, id_key=None, region=region, **kw):
+                def run():
+                    resp = getattr(self._client(service, region), call)(**kw)
+                    for x in resp.get(key, []) or []:
+                        add(region, rtype, x[id_key] if id_key else x)
+                return run
+
+            def elasticache(region=region):
+                c = self._client("elasticache", region)
+                for x in c.describe_cache_clusters().get("CacheClusters", []):
+                    add(region, "elasticache_cluster", x["CacheClusterId"], engine=x.get("Engine"))
+
+            safe(f"ec2 instances ({region})", instances)
+            safe(f"ebs volumes ({region})", volumes)
+            safe(f"rds ({region})", rds)
+            safe(f"dynamodb ({region})", dynamodb)
+            safe(f"elasticache ({region})", elasticache)
+            def lambdas(region=region):
+                # Account settings give the count without reading function configs (which hold env vars).
+                n = self._client("lambda", region).get_account_settings()["AccountUsage"].get("FunctionCount", 0)
+                if n:
+                    add(region, "lambda_function", f"{n} functions in {region}", count=int(n))
+
+            safe(f"lambda ({region})", lambdas)
+            safe(f"sqs ({region})", simple("sqs", "sqs_queue", "list_queues", "QueueUrls"))
+            safe(f"sns ({region})", simple("sns", "sns_topic", "list_topics", "Topics", "TopicArn"))
+            safe(f"kinesis ({region})", simple("kinesis", "kinesis_stream", "list_streams", "StreamNames"))
+            safe(f"eks ({region})", simple("eks", "eks_cluster", "list_clusters", "clusters"))
+            safe(f"ecs ({region})", simple("ecs", "ecs_cluster", "list_clusters", "clusterArns"))
+            safe(f"step functions ({region})", simple("stepfunctions", "stepfunctions_state_machine",
+                                                      "list_state_machines", "stateMachines", "stateMachineArn"))
+            safe(f"api gateway ({region})", simple("apigatewayv2", "apigateway_api", "get_apis", "Items",
+                                                   "ApiId"))
+            safe(f"cognito ({region})", simple("cognito-idp", "cognito_user_pool", "list_user_pools",
+                                               "UserPools", "Id", MaxResults=60))
+
+        def s3():
+            c = self._client("s3", self.regions[0])
+            cw_by_region: dict[str, Any] = {}
+            for b in c.list_buckets().get("Buckets", []):
+                name = b["Name"]
+                try:
+                    region = c.get_bucket_location(Bucket=name).get("LocationConstraint") or "us-east-1"
+                except Exception:  # noqa: BLE001
+                    region = self.regions[0]
+                cw = cw_by_region.setdefault(region, self._client("cloudwatch", region))
+                pts = cw.get_metric_statistics(
+                    Namespace="AWS/S3", MetricName="BucketSizeBytes", StartTime=self.now - timedelta(days=3),
+                    EndTime=self.now, Period=86400, Statistics=["Maximum"],
+                    Dimensions=[{"Name": "BucketName", "Value": name},
+                                {"Name": "StorageType", "Value": "StandardStorage"}]).get("Datapoints", [])
+                size = max((p["Maximum"] for p in pts), default=None)
+                add(region, "s3_bucket", name, size_gb=round(size / 1e9, 3) if size is not None else None)
+
+        safe("s3", s3)
+        return items, notes
+
     def search_logs(self, query: str, minutes: int = 60, source: str | None = None) -> list[dict]:
         out = []
         now_ms = int(self.now.timestamp() * 1000)
