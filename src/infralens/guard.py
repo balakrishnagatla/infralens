@@ -446,6 +446,7 @@ def render_markdown(r: Result) -> str:
         lines.append("A maintainer can review and add the `agent-guard-approved` label to let this merge.")
     elif r.verdict == "approved":
         lines.append("Blocking findings were accepted by a maintainer with the `agent-guard-approved` label.")
-    lines += ["", "<sub>[infralens Agent Guard](https://github.com/balakrishnagatla/infralens-agent-guard) · "
-              "offline rules, no API keys</sub>"]
+    footer = ("<sub>[infralens Agent Guard](https://github.com/balakrishnagatla/infralens-agent-guard) · "
+              "offline rules, no API keys</sub>")
+    lines += ["", footer]
     return "\n".join(lines)
