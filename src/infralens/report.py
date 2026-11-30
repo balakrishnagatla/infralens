@@ -79,5 +79,6 @@ def render_markdown(r: ScanResult, savings: dict | None = None, ai_summary: str 
                   ""]
     if r.errors:
         lines += ["## ⚠️ Scan notes", ""] + [f"- {e}" for e in r.errors] + [""]
-    lines += ["---", "_infralens is read-only: it never changes your cloud. Costs are list-price estimates._"]
+    lines += ["---", "_infralens is read-only: it changes nothing unless a person approves a fix. "
+                     "Costs are list-price estimates._"]
     return "\n".join(lines)

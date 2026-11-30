@@ -49,4 +49,4 @@
 - Reliability alerts raised early: 3 · Scans run: 1
 
 ---
-_infralens is read-only: it never changes your cloud. Costs are list-price estimates._
+_infralens is read-only: it changes nothing unless a person approves a fix. Costs are list-price estimates._

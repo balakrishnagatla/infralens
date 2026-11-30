@@ -31,7 +31,9 @@ Typical flow: run `scan` first for the full picture; for an incident, call `what
 `search_logs` to dig in. Use positive, action-oriented language ("cost savings available",
 "reliability alert", "ownership gap"). Always quote estimated $/month, name the owner/team, and give the
 suggested fix as a command for a HUMAN to run. infralens never changes infrastructure, so do not claim you fixed
-anything. Costs are list-price estimates."""
+anything. Costs are list-price estimates.
+If the operator has turned on approved fixes, you may call `propose_fix` for a savings finding: it only asks a
+person to approve (in Slack or the CLI). Say that it is waiting for approval; never say it was fixed."""
 
 RO = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=True)
 STATE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True,
@@ -166,6 +168,68 @@ def list_providers(ctx: Context | None = None) -> dict:
     return {"installed": available(), "enabled": engine().provider_names}
 
 
+@mcp.tool(annotations=STATE)
+@audited("propose_fix", writes=True)
+def propose_fix(finding_id: str, ctx: Context | None = None) -> dict:
+    """Ask a person to approve a fix for one savings finding (release an unused IP, snapshot and delete an
+    unattached volume, stop an idle instance). Nothing changes until a person approves it in Slack or with
+    `infralens fixes approve`. Only available when the operator turned approved fixes on."""
+    from .fixes import FixError, Fixes, enabled, notify_slack
+    from .safety import caller
+
+    if not enabled():
+        return {"error": "Approved fixes are off (INFRALENS_FIXES=1 turns them on). "
+                         "Give the person the recommended command instead."}
+    finding = next((f for f in engine().store.list() if f["id"] == finding_id), None)
+    if finding is None:
+        return {"error": f"No finding {finding_id}. Run scan first."}
+    try:
+        fix = Fixes(engine().store.path).propose(finding, proposed_by=caller(ctx)["actor"])
+    except FixError as exc:
+        return {"error": str(exc)}
+    notified = False
+    try:
+        notified = notify_slack(fix)
+    except Exception:  # noqa: BLE001 - the proposal stands even if Slack is down
+        notified = False
+    return {"fix": fix, "status": "waiting for a person to approve",
+            "approve_with": "Slack" if notified else f"infralens fixes approve {fix['id']}"}
+
+
+@mcp.tool(annotations=RO)
+@audited("list_fixes")
+def list_fixes(status: str | None = None, ctx: Context | None = None) -> dict:
+    """Fix proposals and what happened to them: pending, executed, rejected, failed or expired."""
+    from .fixes import Fixes
+
+    rows = Fixes(engine().store.path).list(status)
+    return {"count": len(rows), "fixes": rows}
+
+
+@mcp.custom_route("/slack/actions", methods=["POST"])
+async def slack_actions(request):  # noqa: ANN001
+    """Slack interactivity endpoint for Approve/Reject buttons. Authenticated by Slack's request signature
+    (SLACK_SIGNING_SECRET), not the bearer key; only users in INFRALENS_FIX_APPROVERS can decide."""
+    import json as _json
+    from urllib.parse import parse_qs
+
+    from starlette.responses import JSONResponse
+
+    from .fixes import Fixes, _post, handle_slack_action, verify_slack
+
+    body = await request.body()
+    if not verify_slack({k.lower(): v for k, v in request.headers.items()}, body):
+        return JSONResponse({"error": "bad signature"}, status_code=401)
+    payload = _json.loads(parse_qs(body.decode()).get("payload", ["{}"])[0])
+    text = handle_slack_action(payload, Fixes(engine().store.path))
+    if payload.get("response_url"):
+        try:
+            _post(payload["response_url"], {"replace_original": True, "text": text})
+        except Exception:  # noqa: BLE001
+            pass
+    return JSONResponse({"text": text})
+
+
 @mcp.resource("infralens://policy")
 def policy_resource() -> str:
     """The active infralens policy (thresholds, ignore rules, required tags)."""
@@ -199,7 +263,8 @@ class BearerAuth:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] == "http" and scope.get("path") != "/healthz":
+        open_paths = {"/healthz"} | ({"/slack/actions"} if os.environ.get("SLACK_SIGNING_SECRET") else set())
+        if scope["type"] == "http" and scope.get("path") not in open_paths:
             headers = dict(scope.get("headers") or [])
             got = headers.get(b"authorization", b"").decode("latin-1")
             ident = resolve(got[7:]) if got.startswith("Bearer ") else None

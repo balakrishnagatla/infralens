@@ -81,10 +81,18 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--out", help="also write the report to this file")
     g.add_argument("--fail-on", choices=["block", "warn", "never"], default="block")
 
+    fx = sub.add_parser("fixes", help="review and approve fixes that agents proposed (needs INFRALENS_FIXES=1)")
+    fx.add_argument("action", choices=["list", "show", "approve", "reject"])
+    fx.add_argument("id", nargs="?")
+    fx.add_argument("--status", choices=["pending", "executed", "rejected", "failed", "expired", "running"])
+    fx.add_argument("--yes", action="store_true", help="approve without the confirmation prompt")
+
     args = p.parse_args(argv)
 
     if args.cmd == "guard":
         return _guard(args)
+    if args.cmd == "fixes":
+        return _fixes(args)
 
     if args.cmd == "audit":
         return _audit(args)
@@ -126,6 +134,42 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{r['id']}  {r['status']:<12} {r['category']:<9} ${r['est_monthly_cost_usd']:>8.2f}  {r['title']}")
         return 0
     return 2
+
+
+def _fixes(args) -> int:
+    import getpass
+
+    from .fixes import FixError, Fixes
+
+    fx = Fixes()
+    if args.action == "list":
+        rows = fx.list(args.status)
+        for f in rows:
+            print(f"{f['id']}  {f['status']:<9} ${f['monthly_savings_usd']:>7.2f}/mo  {f['description']}"
+                  f"  (by {f.get('proposed_by') or '?'})")
+        if not rows:
+            print("No fix proposals.")
+        return 0
+    if not args.id:
+        print("A fix id is required, e.g. infralens fixes approve fix-1a2b3c4d5e", file=sys.stderr)
+        return 2
+    try:
+        if args.action == "show":
+            print(json.dumps(fx.get(args.id), indent=2))
+            return 0
+        fix = fx.get(args.id)
+        if args.action == "approve" and not args.yes:
+            answer = input(f"{fix['description']} in {fix['region']}. Run it now? [y/N] ")
+            if answer.strip().lower() not in ("y", "yes"):
+                print("Not approved.")
+                return 1
+        who = os.environ.get("INFRALENS_ACTOR") or getpass.getuser()
+        out = fx.decide(args.id, args.action == "approve", by=f"cli:{who}", via="cli")
+    except FixError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"{out['status']}: {out['description']}  {json.dumps(out['result'])}")
+    return 0 if out["status"] in ("executed", "rejected") else 1
 
 
 def _read_json(path):

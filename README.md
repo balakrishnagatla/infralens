@@ -11,7 +11,7 @@
 ![MCP](https://img.shields.io/badge/MCP-server-14b8a6)
 
 **An open-source MCP server that lets any AI agent discover cloud cost savings and catch reliability issues
-early, across AWS, Azure and Kubernetes. Read-only by design.**
+early, across AWS, Azure and Kubernetes. Read-only by design; any fix needs a person's approval.**
 
 ![infralens: discover cloud cost savings and catch reliability issues early](docs/images/social-preview.png)
 
@@ -208,6 +208,29 @@ so, or it carries the `ai-generated` label. A maintainer can accept blocking fin
 `agent-guard-approved` label. Locally: `tofu show -json plan.out > plan.json && infralens guard --plan plan.json`.
 Full docs: [infralens-agent-guard](https://github.com/balakrishnagatla/infralens-agent-guard).
 
+## Approved fixes (off by default)
+
+infralens is read-only unless you opt in. With approved fixes on, an AI agent can **propose** a fix for a savings
+finding; nothing changes until **a person approves it**.
+
+| Finding | Fix |
+| --- | --- |
+| Unassociated Elastic IP | Release it |
+| Unattached EBS volume | Snapshot it, then delete it |
+| Idle EC2 instance | Stop it (it can be started again) |
+
+1. Create the separate write role with the
+   [`aws-remediation-role`](https://github.com/balakrishnagatla/infralens-modules/tree/main/modules/aws-remediation-role)
+   module: three EC2 actions only, and never on resources tagged `infralens-protect = true`.
+2. Where infralens runs: `INFRALENS_FIXES=1`, `INFRALENS_FIX_ROLE_ARN=<role>` (and `INFRALENS_FIX_EXTERNAL_ID`).
+3. The agent calls `propose_fix`. A person approves with `infralens fixes approve <id>`, or in Slack:
+   set `SLACK_WEBHOOK_URL`, point a Slack app's Interactivity URL at `https://<host>/slack/actions`, and set
+   `SLACK_SIGNING_SECRET` and `INFRALENS_FIX_APPROVERS` (Slack user IDs).
+
+There is no MCP tool to approve, so an agent can't approve its own proposal. Proposals expire after 24 hours.
+Right before acting, infralens re-checks the resource is still unused and not protected. Every proposal, decision
+and result is in the audit log.
+
 ## Audit log and keys
 
 Give each agent or team its own key, so the audit log can tell them apart:
@@ -241,7 +264,8 @@ daily report) or ship the log to append-only storage.
 
 - **Read-only.** Providers only call describe/list/get APIs, and the shipped IAM policy and RBAC role enforce it.
   CI proves the Kubernetes role can't delete anything.
-- **Suggest, never apply.** Actions are returned as commands for a human to run.
+- **Suggest by default; act only with approval.** Actions are commands for a human to run. With approved fixes
+  turned on, an agent can only propose; a person approves, and a separate narrow role carries it out.
 - **Secrets never reach the AI.** Passwords, tokens, keys, JWTs and connection strings are masked in evidence,
   log results and LLM prompts.
 - **Everything is audited, and you know which agent did it.** Every tool call is written to
@@ -287,7 +311,7 @@ pip install -e ".[aws,k8s,dev]" && pytest -q && ruff check src tests demo
 - [x] Tested on a real AWS account and a real Kubernetes cluster
 - [x] Agent-aware, tamper-evident audit log with named keys (v0.3)
 - [x] Agent Guard: plan review for AI-written infrastructure PRs (v0.4)
-- [ ] Approved fixes: agent proposes, a person approves in Slack (v0.5)
+- [x] Approved fixes: agent proposes, a person approves in Slack or the CLI (v0.5)
 - [ ] Cloud exit report: lock-in score and egress cost (v0.6)
 - [ ] Multi-account AWS (assume a read-only role per account)
 - [ ] OAuth 2.1 for the hosted MCP server
