@@ -10,7 +10,8 @@ Please **do not open a public issue**. Use GitHub's private reporting instead:
 days and a status update within 7 days.
 
 Especially in scope:
-- any code path that can **change** cloud resources (infralens must only read)
+- any code path that can **change** cloud resources without a person approving it, or outside the three approved-fix actions
+- an agent approving its own fix, a forged or replayed Slack approval, or a fix running twice
 - secrets (keys, tokens, passwords, connection strings) reaching an LLM, a report, or the audit log unmasked
 - bypassing the HTTP key check, a read-scope key changing state, or the server starting without a key
 - forging, editing or removing audit records without `infralens audit verify` noticing

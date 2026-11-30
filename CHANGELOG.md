@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.0 (2026-11-30)
+
+- **Approved fixes** (off by default, `INFRALENS_FIXES=1`): the `propose_fix` MCP tool lets an agent propose
+  releasing an unused Elastic IP, snapshotting then deleting an unattached volume, or stopping an idle instance.
+  Nothing runs until a person approves with `infralens fixes approve` or a signed Slack button from an allow-listed
+  user. There is no MCP tool to approve
+- Proposals expire after 24 hours; a fix runs once even if two people approve at the same moment; right before
+  acting, infralens re-checks the resource and skips anything tagged `infralens-protect=true`
+- Runs with separate credentials (`INFRALENS_FIX_ROLE_ARN`), never the read-only scan credentials; see the
+  `aws-remediation-role` module in infralens-modules
+- `list_fixes` MCP tool, `infralens fixes list|show|approve|reject`, and `/slack/actions` (Slack request signing)
+- Every proposal, decision and result is in the audit log
+
 ## 0.4.0 (2026-11-30)
 
 - **Agent Guard** (`infralens guard`): reviews an OpenTofu/Terraform plan JSON before merge. Blocks wildcard IAM,
