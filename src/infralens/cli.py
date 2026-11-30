@@ -66,7 +66,25 @@ def main(argv: list[str] | None = None) -> int:
     k.add_argument("--scope", choices=["read", "state"], default="read",
                    help="read: read-only tools; state: also acknowledge/suppress findings (default: read)")
 
+    g = sub.add_parser("guard", help="review an OpenTofu/Terraform plan (stricter for AI-agent changes)")
+    g.add_argument("--plan", action="append", required=True, help="plan JSON from `tofu show -json` (repeatable)")
+    g.add_argument("--event", default=os.environ.get("GITHUB_EVENT_PATH"), help="GitHub event JSON")
+    g.add_argument("--base-ref", help="git ref to diff against for module/provider source changes")
+    g.add_argument("--agent", choices=["auto", "yes", "no"], default="auto")
+    g.add_argument("--agent-label", default="ai-generated")
+    g.add_argument("--approved-label", default="agent-guard-approved")
+    g.add_argument("--required-tags", default="owner,team", help="any one of these tags satisfies the rule ('' = off)")
+    g.add_argument("--max-monthly-increase", type=float, default=500.0)
+    g.add_argument("--checkov-json", help="Checkov JSON report to fold in")
+    g.add_argument("--infracost-json", help="Infracost JSON (breakdown or diff) to use for the cost change")
+    g.add_argument("--format", choices=["markdown", "json"], default="markdown")
+    g.add_argument("--out", help="also write the report to this file")
+    g.add_argument("--fail-on", choices=["block", "warn", "never"], default="block")
+
     args = p.parse_args(argv)
+
+    if args.cmd == "guard":
+        return _guard(args)
 
     if args.cmd == "audit":
         return _audit(args)
@@ -108,6 +126,47 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{r['id']}  {r['status']:<12} {r['category']:<9} ${r['est_monthly_cost_usd']:>8.2f}  {r['title']}")
         return 0
     return 2
+
+
+def _read_json(path):
+    with open(path) as fh:
+        return json.load(fh)
+
+
+def _guard(args) -> int:
+    from . import guard
+
+    plans = [_read_json(p) for p in args.plan]
+    event = _read_json(args.event) if args.event and os.path.exists(args.event) else None
+    commits = guard.git_commit_messages(args.base_ref) if args.base_ref else []
+    agent = guard.detect_agent(event, commits, mode=args.agent, agent_label=args.agent_label)
+    opts = guard.Options(required_tags=tuple(t.strip() for t in args.required_tags.split(",") if t.strip()),
+                         max_monthly_increase=args.max_monthly_increase, agent_label=args.agent_label,
+                         approved_label=args.approved_label)
+    result = guard.evaluate(
+        plans, agent, opts, diff=guard.git_diff(args.base_ref) if args.base_ref else "",
+        labels=guard.pr_labels(event),
+        checkov=_read_json(args.checkov_json) if args.checkov_json else None,
+        infracost=_read_json(args.infracost_json) if args.infracost_json else None)
+    text = (json.dumps(result.to_dict(), indent=2) if args.format == "json" else guard.render_markdown(result))
+    print(text)
+    if args.out:
+        with open(args.out, "w") as fh:
+            fh.write(text + "\n")
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary and args.format == "markdown":
+        with open(summary, "a") as fh:
+            fh.write(text + "\n")
+    out = os.environ.get("GITHUB_OUTPUT")
+    if out:
+        with open(out, "a") as fh:
+            fh.write(f"verdict={result.verdict}\nagent={str(result.agent.is_agent).lower()}\n"
+                     f"monthly-cost-delta={result.monthly_cost_delta}\n")
+    if args.fail_on == "never":
+        return 0
+    if result.verdict == "block":
+        return 1
+    return 1 if args.fail_on == "warn" and result.verdict == "warn" else 0
 
 
 def _audit(args) -> int:

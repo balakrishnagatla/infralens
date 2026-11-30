@@ -22,6 +22,9 @@ AWS = {
                  "db.m5.large": 0.171, "db.r5.large": 0.24},
     "rds_hour_default": 0.10,
     "rds_storage_gb_month": 0.115,
+    "nat_gateway_hour": 0.045,
+    "eks_cluster_hour": 0.10,
+    "lb_hour": 0.0225,
 }
 
 AZURE = {

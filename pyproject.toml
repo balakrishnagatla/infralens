@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "infralens-mcp"
-version = "0.3.0"
+version = "0.4.0"
 description = "Vendor-neutral platform layer that lets any AI agent discover cloud cost savings and catch reliability issues early, across any cloud, through MCP."
 readme = "README.md"
 license = "MIT"

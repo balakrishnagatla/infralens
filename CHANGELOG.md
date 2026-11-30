@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0 (2026-11-30)
+
+- **Agent Guard** (`infralens guard`): reviews an OpenTofu/Terraform plan JSON before merge. Blocks wildcard IAM,
+  AdministratorAccess, public S3, SSH/RDP/database ports open to the internet, and destroying or replacing
+  stateful or prod-tagged resources. Warns on service-wide IAM, other deletes, module/provider source changes,
+  missing owner tags and monthly cost above a limit (list-price estimate, or Infracost when provided)
+- **Stricter for AI agents**: detects agent-written PRs (AI tool authors, co-author trailers, "generated with"
+  descriptions, an `ai-generated` label) and turns selected warnings into blocks; `agent-guard-approved` label
+  lets a maintainer accept them
+- Folds in Checkov and Infracost JSON when available; writes the GitHub step summary and outputs
+- GitHub Action: [infralens-agent-guard](https://github.com/balakrishnagatla/infralens-agent-guard)
+
 ## 0.3.0 (2026-11-30)
 
 - **Agent-aware audit log.** Every tool call records who made it: the key name and its scope, the MCP client's

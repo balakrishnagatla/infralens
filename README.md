@@ -175,6 +175,39 @@ or cron.
   (`get`/`list` only).
 - **Container:** non-root, multi-arch image `ghcr.io/balakrishnagatla/infralens` (with SBOM and provenance), published on every release.
 
+## Agent Guard: review infrastructure PRs
+
+AI agents now open infrastructure pull requests. `infralens guard` reviews the OpenTofu/Terraform plan before it
+merges, with stricter rules when an agent wrote the change. Offline, no API keys.
+
+```yaml
+# .github/workflows/agent-guard.yml
+on: pull_request
+permissions: { contents: read, pull-requests: write }
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: balakrishnagatla/infralens-agent-guard@v1
+        with: { working-directory: infra }
+```
+
+| Rule | Level | What it catches |
+| --- | --- | --- |
+| `iam-wildcard`, `iam-admin` | block | `"Action": "*"` or AdministratorAccess |
+| `s3-public` | block | Public access block turned off, public ACLs, `Principal: *` policies |
+| `open-ingress` | block | SSH, RDP, database ports or all ports open to `0.0.0.0/0` |
+| `destroy-stateful`, `destroy-prod` | block | Destroying or replacing databases, buckets, volumes, or prod-tagged resources |
+| `iam-service-wildcard`, `destroy`, `module-source`, `provider-lock`, `cost-increase` | warn, **block for agents** | `s3:*` on `*`, other deletes, changed module or provider sources, cost above the limit |
+| `missing-owner` | warn | New resources without an `owner` or `team` tag |
+
+A change counts as agent-written when an AI tool opened it, a commit is co-authored by one, the description says
+so, or it carries the `ai-generated` label. A maintainer can accept blocking findings with the
+`agent-guard-approved` label. Locally: `tofu show -json plan.out > plan.json && infralens guard --plan plan.json`.
+Full docs: [infralens-agent-guard](https://github.com/balakrishnagatla/infralens-agent-guard).
+
 ## Audit log and keys
 
 Give each agent or team its own key, so the audit log can tell them apart:
@@ -252,6 +285,10 @@ pip install -e ".[aws,k8s,dev]" && pytest -q && ruff check src tests demo
 - [x] AWS, Azure (beta) and Kubernetes providers
 - [x] MCP over stdio and Streamable HTTP; watch mode; OpenTofu deploy
 - [x] Tested on a real AWS account and a real Kubernetes cluster
+- [x] Agent-aware, tamper-evident audit log with named keys (v0.3)
+- [x] Agent Guard: plan review for AI-written infrastructure PRs (v0.4)
+- [ ] Approved fixes: agent proposes, a person approves in Slack (v0.5)
+- [ ] Cloud exit report: lock-in score and egress cost (v0.6)
 - [ ] Multi-account AWS (assume a read-only role per account)
 - [ ] OAuth 2.1 for the hosted MCP server
 - [ ] Actual costs from Cost Explorer / Azure Cost Management alongside list-price estimates
