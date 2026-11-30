@@ -12,6 +12,8 @@
   with a `resource_metadata` challenge on 401
 - The OAuth client is recorded as the agent (`oauth:<client>`) and the person as a **verified** `on_behalf_of`,
   which a client-supplied header can no longer override
+- Fix: the state store now gives each worker thread its own SQLite connection and serializes writes, so tool
+  calls landing on different threads (or running at the same time) no longer fail
 
 ## 0.6.0 (2026-11-30)
 
