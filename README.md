@@ -3,6 +3,7 @@
 [![ci](https://github.com/balakrishnagatla/infralens/actions/workflows/ci.yml/badge.svg)](https://github.com/balakrishnagatla/infralens/actions/workflows/ci.yml)
 [![codeql](https://github.com/balakrishnagatla/infralens/actions/workflows/codeql.yml/badge.svg)](https://github.com/balakrishnagatla/infralens/actions/workflows/codeql.yml)
 [![release](https://img.shields.io/github/v/release/balakrishnagatla/infralens)](https://github.com/balakrishnagatla/infralens/releases)
+[![PyPI](https://img.shields.io/pypi/v/infralens-mcp)](https://pypi.org/project/infralens-mcp/)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![python](https://img.shields.io/badge/python-3.11%20|%203.12%20|%203.13-blue)
 ![MCP](https://img.shields.io/badge/MCP-server-14b8a6)
@@ -79,17 +80,20 @@ the password masked in the log line:
 
 ## Quick start
 
-No cloud account needed:
+No cloud account needed, one command:
 
 ```bash
-git clone https://github.com/balakrishnagatla/infralens && cd infralens
-pip install -e ".[aws]"
-infralens scan                  # built-in demo environment
+pip install "infralens-mcp[aws,k8s]"
+infralens scan                  # built-in demo environment: 10 discoveries, $533/mo of cost savings
 ```
 
-From PyPI: `pip install "infralens-mcp[aws,k8s]"`, or as a container:
-`docker run -p 127.0.0.1:8080:8080 -e INFRALENS_API_TOKEN=... ghcr.io/balakrishnagatla/infralens:latest`.
-Or straight from GitHub: `pip install "infralens-mcp[aws,k8s] @ git+https://github.com/balakrishnagatla/infralens"`.
+As a container (multi-arch, non-root, with SBOM):
+
+```bash
+docker run -p 127.0.0.1:8080:8080 -e INFRALENS_API_TOKEN=change-me ghcr.io/balakrishnagatla/infralens:latest
+```
+
+From source: `git clone https://github.com/balakrishnagatla/infralens && cd infralens && pip install -e ".[aws]"`.
 
 **Full local demo against a simulated AWS account** (Docker only):
 
