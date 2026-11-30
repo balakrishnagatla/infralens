@@ -1,5 +1,7 @@
 # infralens
 
+<!-- mcp-name: io.github.balakrishnagatla/infralens -->
+
 [![ci](https://github.com/balakrishnagatla/infralens/actions/workflows/ci.yml/badge.svg)](https://github.com/balakrishnagatla/infralens/actions/workflows/ci.yml)
 [![codeql](https://github.com/balakrishnagatla/infralens/actions/workflows/codeql.yml/badge.svg)](https://github.com/balakrishnagatla/infralens/actions/workflows/codeql.yml)
 [![release](https://img.shields.io/github/v/release/balakrishnagatla/infralens)](https://github.com/balakrishnagatla/infralens/releases)

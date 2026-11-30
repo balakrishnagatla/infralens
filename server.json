@@ -1,0 +1,56 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
+  "name": "io.github.balakrishnagatla/infralens",
+  "title": "infralens",
+  "description": "Read-only cloud cost savings and reliability insights for AI agents: AWS, Azure, Kubernetes.",
+  "repository": {
+    "url": "https://github.com/balakrishnagatla/infralens",
+    "source": "github"
+  },
+  "websiteUrl": "https://github.com/balakrishnagatla/infralens/wiki",
+  "version": "0.2.1",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "infralens-mcp",
+      "version": "0.2.1",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "serve"
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "INFRALENS_PROVIDERS",
+          "description": "Clouds to scan, comma-separated: aws, azure, kubernetes. Defaults to mock (built-in demo environment).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "INFRALENS_REGIONS",
+          "description": "AWS regions to scan, comma-separated, e.g. us-east-1.",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "AWS_PROFILE",
+          "description": "AWS profile with read-only access (see the aws-readonly-role module in infralens-modules).",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "INFRALENS_POLICY",
+          "description": "Path to a policy file (thresholds, owners, suppressions).",
+          "isRequired": false,
+          "isSecret": false
+        }
+      ]
+    }
+  ]
+}
