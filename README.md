@@ -208,6 +208,24 @@ so, or it carries the `ai-generated` label. A maintainer can accept blocking fin
 `agent-guard-approved` label. Locally: `tofu show -json plan.out > plan.json && infralens guard --plan plan.json`.
 Full docs: [infralens-agent-guard](https://github.com/balakrishnagatla/infralens-agent-guard).
 
+## Cloud exit report
+
+"How hard would it be to leave this cloud?" `infralens exit-report` (or the `exit_report` MCP tool) answers from
+the live account, not a questionnaire:
+
+```text
+Lock-in score: 41/100 (medium) across 16 resources: 9 portable, 1 moderate, 6 provider-specific.
+Data to move: 9,385 GB · one-time egress at list price: $835.65
+```
+
+- Every service is placed as **portable** (VMs, disks, Kubernetes, PostgreSQL/MySQL, Redis, S3-compatible
+  storage), **moderate** (Aurora, ECS, Kinesis) or **provider-specific** (DynamoDB, Lambda, SQS, SNS, Step
+  Functions, API Gateway, Cognito), with what each would become elsewhere.
+- Data volume from disks, databases, DynamoDB and S3, and a one-time internet egress estimate at list price
+  (after the free 100 GB). AWS waives this fee for customers moving off AWS, on request through AWS Support.
+- List-only permissions: included in the `aws-readonly-role` module from v0.2.0. Lambda is counted without
+  reading function configurations, which hold environment variables.
+
 ## Approved fixes (off by default)
 
 infralens is read-only unless you opt in. With approved fixes on, an AI agent can **propose** a fix for a savings
@@ -312,7 +330,7 @@ pip install -e ".[aws,k8s,dev]" && pytest -q && ruff check src tests demo
 - [x] Agent-aware, tamper-evident audit log with named keys (v0.3)
 - [x] Agent Guard: plan review for AI-written infrastructure PRs (v0.4)
 - [x] Approved fixes: agent proposes, a person approves in Slack or the CLI (v0.5)
-- [ ] Cloud exit report: lock-in score and egress cost (v0.6)
+- [x] Cloud exit report: lock-in score and egress cost (v0.6)
 - [ ] Multi-account AWS (assume a read-only role per account)
 - [ ] OAuth 2.1 for the hosted MCP server
 - [ ] Actual costs from Cost Explorer / Azure Cost Management alongside list-price estimates

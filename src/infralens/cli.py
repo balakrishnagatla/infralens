@@ -81,6 +81,9 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--out", help="also write the report to this file")
     g.add_argument("--fail-on", choices=["block", "warn", "never"], default="block")
 
+    ex = sub.add_parser("exit-report", help="lock-in score and the cost of moving off this cloud")
+    ex.add_argument("--json", action="store_true")
+
     fx = sub.add_parser("fixes", help="review and approve fixes that agents proposed (needs INFRALENS_FIXES=1)")
     fx.add_argument("action", choices=["list", "show", "approve", "reject"])
     fx.add_argument("id", nargs="?")
@@ -93,6 +96,12 @@ def main(argv: list[str] | None = None) -> int:
         return _guard(args)
     if args.cmd == "fixes":
         return _fixes(args)
+    if args.cmd == "exit-report":
+        from .exit_report import render_markdown as render_exit
+
+        report = _engine(args).exit_report()
+        print(json.dumps(report, indent=2) if args.json else render_exit(report))
+        return 0
 
     if args.cmd == "audit":
         return _audit(args)

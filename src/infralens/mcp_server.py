@@ -168,6 +168,15 @@ def list_providers(ctx: Context | None = None) -> dict:
     return {"installed": available(), "enabled": engine().provider_names}
 
 
+@mcp.tool(annotations=RO)
+@audited("exit_report")
+def exit_report(providers: list[str] | None = None, ctx: Context | None = None) -> dict:
+    """How locked in is this account, and what would leaving cost? A 0-100 lock-in score, every service placed
+    as portable / moderate / provider-specific with what it would become elsewhere, the data volume, and a
+    one-time egress estimate at list price. Use it for exit planning, sovereignty or multi-cloud questions."""
+    return engine().exit_report(providers)
+
+
 @mcp.tool(annotations=STATE)
 @audited("propose_fix", writes=True)
 def propose_fix(finding_id: str, ctx: Context | None = None) -> dict:

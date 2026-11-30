@@ -144,6 +144,20 @@ class Engine:
             out += [{"cloud": name, **r} for r in self.provider(name).search_logs(query, minutes, source)]
         return mask(out)
 
+    def exit_report(self, providers: list[str] | None = None) -> dict:
+        from .exit_report import build
+
+        items: list[dict] = []
+        notes: list[str] = []
+        for name in providers or self.provider_names:
+            try:
+                got, n = self.provider(name).inventory()
+                items += got
+                notes += [f"{name}: {x}" for x in n]
+            except Exception as exc:  # noqa: BLE001
+                notes.append(f"{name}: {type(exc).__name__}: {exc}")
+        return build(items, notes)
+
     def acknowledge(self, fid: str, note: str = "") -> bool:
         return self.store.set_status(fid, Status.ACKNOWLEDGED, note)
 

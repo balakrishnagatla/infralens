@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0 (2026-11-30)
+
+- **Cloud exit report** (`infralens exit-report`, `exit_report` MCP tool): a 0-100 lock-in score from the live
+  account, every service placed as portable / moderate / provider-specific with what it would become elsewhere,
+  the data volume, and a one-time internet egress estimate at list price after the free 100 GB (AWS waives it for
+  customers moving off AWS, on request)
+- AWS inventory across EC2, EBS, RDS (instances and clusters, by engine), DynamoDB, ElastiCache, Lambda (counted
+  via account settings, never `ListFunctions`), SQS, SNS, Kinesis, EKS, ECS, Step Functions, API Gateway, Cognito
+  and S3 (size from CloudWatch); a missing permission is reported, not fatal
+- AWS deploy uses `aws-readonly-role/v0.2.0`, which adds those list-only permissions
+- Optional `inventory()` in the provider contract; the demo provider has a sample company
+
 ## 0.5.0 (2026-11-30)
 
 - **Approved fixes** (off by default, `INFRALENS_FIXES=1`): the `propose_fix` MCP tool lets an agent propose

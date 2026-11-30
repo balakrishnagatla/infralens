@@ -125,6 +125,21 @@ class MockProvider(Provider):
     def list_resources(self) -> list[Finding]:
         return self.find_cost_savings()
 
+    def inventory(self) -> tuple[list[dict], list[str]]:
+        """A small demo company: containers on Kubernetes, PostgreSQL, S3, plus some AWS-only services."""
+        r = "us-east-1"
+        rows = [("ec2_instance", "i-0web01", "m5.large", None), ("ec2_instance", "i-0web02", "m5.large", None),
+                ("ebs_volume", "vol-0data", None, 500.0), ("ebs_volume", "vol-0logs", None, 200.0),
+                ("eks_cluster", "prod", None, None), ("rds_instance", "orders-db", "postgres", 400.0),
+                ("rds_cluster", "payments-aurora", "aurora-postgresql", 250.0),
+                ("s3_bucket", "acme-assets", None, 1800.0), ("s3_bucket", "acme-backups", None, 6200.0),
+                ("dynamodb_table", "sessions", None, 35.0), ("lambda_function", "thumbnailer", None, None),
+                ("lambda_function", "invoice-mailer", None, None), ("sqs_queue", "orders-queue", None, None),
+                ("sns_topic", "alerts", None, None), ("cognito_user_pool", "customers", None, None),
+                ("elasticache_cluster", "sessions-cache", "redis", None)]
+        return [{"cloud": "mock", "region": r, "resource_type": t, "resource_id": i, "engine": e, "size_gb": g}
+                for t, i, e, g in rows], []
+
     def search_logs(self, query: str, minutes: int = 60, source: str | None = None) -> list[dict]:
         lines = [
             {"source": "/ecs/payment-api", "message": "ERROR psycopg2.OperationalError: connection pool "

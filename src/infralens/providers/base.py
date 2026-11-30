@@ -41,6 +41,12 @@ class Provider(ABC):
         """Optional: resources for ownership checks (required tags). Return OWNERSHIP-ready stubs."""
         return []
 
+    def inventory(self) -> tuple[list[dict], list[str]]:
+        """Optional: every resource worth counting for the cloud exit report, as dicts with
+        `resource_type`, `resource_id`, `region`, and when known `engine` and `size_gb`. Returns
+        (items, notes), where notes say what couldn't be read (e.g. a missing permission)."""
+        return [], []
+
     def search_logs(self, query: str, minutes: int = 60, source: str | None = None) -> list[dict]:
         """Optional: free-text log search used by the AI to dig into an incident."""
         return []

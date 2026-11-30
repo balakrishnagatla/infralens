@@ -95,7 +95,7 @@ resource "aws_secretsmanager_secret_version" "agent" {
 # Shared, versioned module: read-only Allow + explicit Deny on data reads. infralens's own secrets
 # and state objects are exempt from the Deny; the inline policies below still scope who reads them.
 module "readonly" {
-  source = "git::https://github.com/balakrishnagatla/infralens-modules.git//modules/aws-readonly-role?ref=aws-readonly-role/v0.1.0"
+  source = "git::https://github.com/balakrishnagatla/infralens-modules.git//modules/aws-readonly-role?ref=aws-readonly-role/v0.2.0"
 
   name        = "${local.name}-readonly"
   path        = "/" # keeps the existing policy in place on upgrade
