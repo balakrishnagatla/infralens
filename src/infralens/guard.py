@@ -257,7 +257,7 @@ def _rule_destroy(rc: dict) -> list[Hit]:
     replace = "create" in actions
     verb = "Replaces" if replace else "Destroys"
     if t in STATEFUL:
-        return [Hit("destroy-stateful", "block", addr, f"{verb} a {t}, which deletes its data.",
+        return [Hit("destroy-stateful", "block", addr, f"{verb} this {t}, which deletes its data.",
                     "Add lifecycle { prevent_destroy = true }, or migrate the data first and say so in the PR.")]
     if _is_prod(before):
         return [Hit("destroy-prod", "block", addr, f"{verb} a resource tagged as production.",

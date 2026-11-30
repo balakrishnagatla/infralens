@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+From the first live test on a real AWS account (scan, exit report, Agent Guard and an approved fix all worked):
+
+- A cloud whose optional package is missing now says how to install it (e.g. `pip install "infralens-mcp[aws]"`)
+  instead of a bare `ModuleNotFoundError`
+- Agent Guard wording: "Destroys this aws_ebs_volume" (was "a aws_ebs_volume")
+- README: how to run in AWS CloudShell (Python too old, 1 GB home folder)
+
 ## 0.7.0 (2026-11-30)
 
 - **Per-agent policies** (`agents:` in `infralens.yaml`): match an agent by key name, OAuth client or `local`
