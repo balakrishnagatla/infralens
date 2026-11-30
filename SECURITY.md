@@ -12,7 +12,8 @@ days and a status update within 7 days.
 Especially in scope:
 - any code path that can **change** cloud resources (infralens must only read)
 - secrets (keys, tokens, passwords, connection strings) reaching an LLM, a report, or the audit log unmasked
-- bypassing the HTTP bearer-token check, or the server starting without a token
+- bypassing the HTTP key check, a read-scope key changing state, or the server starting without a key
+- forging, editing or removing audit records without `infralens audit verify` noticing
 - IAM permissions in the `aws-readonly-role` module (infralens-modules) broader than the code needs
 
 ## Supported versions

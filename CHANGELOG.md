@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0 (2026-11-30)
+
+- **Agent-aware audit log.** Every tool call records who made it: the key name and its scope, the MCP client's
+  name and version, the transport, and an optional `X-Infralens-On-Behalf-Of` person
+- **Named API keys** with scopes (`infralens keys create|list|revoke`): `read` for read-only tools, `state` to
+  also acknowledge or suppress findings. Only SHA-256 hashes are stored. A read key calling a state-changing tool
+  is refused and the refusal logged. `INFRALENS_API_TOKEN` keeps working as the `default` key
+- **Tamper-evident.** Records are hash-chained; `infralens audit verify` reports the first edited, missing or
+  reordered line. Records from earlier versions are counted, not failed
+- `infralens audit` to filter by actor, tool, time or refusals, and `audit export` as JSON lines for a SIEM
+
 ## 0.2.1 (2026-11-30)
 
 - **Listed in the official [MCP Registry](https://registry.modelcontextprotocol.io)** as

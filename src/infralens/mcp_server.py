@@ -1,23 +1,24 @@
 """MCP server: exposes infralens to any MCP client (Claude, ChatGPT, Cursor, Ollama via ollmcp, ...).
 
 Local:  infralens serve                      (stdio, for Claude Desktop / Claude Code / ollmcp)
-Cloud:  infralens serve --http --port 8080   (Streamable HTTP at /mcp, bearer-token protected)
+Cloud:  infralens serve --http --port 8080   (Streamable HTTP at /mcp, named keys or a bearer token)
 """
 
 from __future__ import annotations
 
-import hmac
 import os
 from typing import Any
 
 try:  # MCP Python SDK v2
-    from mcp.server.mcpserver import MCPServer
+    from mcp.server.mcpserver import Context, MCPServer
 except ImportError:  # pragma: no cover - SDK v1
+    from mcp.server.fastmcp import Context  # type: ignore[no-redef]
     from mcp.server.fastmcp import FastMCP as MCPServer  # type: ignore[no-redef]
 from mcp.types import ToolAnnotations
 
 from . import __version__
 from .engine import Engine
+from .keys import auth_configured, resolve
 from .policy import load_policy
 from .providers import available
 from .safety import audited, mask
@@ -57,7 +58,7 @@ mcp = MCPServer("infralens", instructions=INSTRUCTIONS, version=__version__)
 
 @mcp.tool(annotations=RO)
 @audited("scan")
-def scan(providers: list[str] | None = None) -> dict:
+def scan(providers: list[str] | None = None, ctx: Context | None = None) -> dict:
     """Full discovery scan across the configured clouds: reliability alerts, cost savings opportunities
     and ownership gaps. Returns totals, what is new or resolved since the last scan, and every discovery
     with evidence and a suggested action."""
@@ -79,7 +80,8 @@ def scan(providers: list[str] | None = None) -> dict:
 
 @mcp.tool(annotations=RO)
 @audited("find_cost_savings")
-def find_cost_savings(min_monthly_usd: float = 0.0, providers: list[str] | None = None) -> dict:
+def find_cost_savings(min_monthly_usd: float = 0.0, providers: list[str] | None = None,
+                      ctx: Context | None = None) -> dict:
     """Cost savings opportunities: idle and unused resources you can reclaim (unattached disks,
     idle VMs/DBs, unused IPs, old snapshots), sorted by estimated monthly savings, totals by team."""
     r = engine().scan(categories=("savings",), providers=providers)
@@ -94,7 +96,7 @@ def find_cost_savings(min_monthly_usd: float = 0.0, providers: list[str] | None 
 
 @mcp.tool(annotations=RO)
 @audited("find_incidents")
-def find_incidents(providers: list[str] | None = None) -> dict:
+def find_incidents(providers: list[str] | None = None, ctx: Context | None = None) -> dict:
     """Reliability alerts: firing alarms, log error spikes and capacity risks, each correlated with the changes
     (deploys, config/API writes) that happened shortly before it started."""
     r = engine().scan(categories=("incident",), providers=providers)
@@ -103,7 +105,7 @@ def find_incidents(providers: list[str] | None = None) -> dict:
 
 @mcp.tool(annotations=RO)
 @audited("what_changed")
-def what_changed(hours: int = 24, providers: list[str] | None = None) -> dict:
+def what_changed(hours: int = 24, providers: list[str] | None = None, ctx: Context | None = None) -> dict:
     """Write/deploy events in the last N hours (CloudTrail, Azure Activity Log, ...), newest first."""
     hours = max(1, min(hours, 24 * 7))
     changes = engine().what_changed(hours=hours, providers=providers)
@@ -114,7 +116,7 @@ def what_changed(hours: int = 24, providers: list[str] | None = None) -> dict:
 @mcp.tool(annotations=RO)
 @audited("search_logs")
 def search_logs(query: str, minutes: int = 60, source: str | None = None,
-                providers: list[str] | None = None) -> dict:
+                providers: list[str] | None = None, ctx: Context | None = None) -> dict:
     """Search recent logs for a term (e.g. 'timeout', 'pool exhausted'); `source` narrows to one log
     group. Use '*' to sample everything. Secrets are masked before results are returned."""
     minutes = max(1, min(minutes, 24 * 60))
@@ -124,7 +126,7 @@ def search_logs(query: str, minutes: int = 60, source: str | None = None,
 
 @mcp.tool(annotations=RO)
 @audited("list_findings")
-def list_findings(status: str | None = None, category: str | None = None) -> dict:
+def list_findings(status: str | None = None, category: str | None = None, ctx: Context | None = None) -> dict:
     """Tracked findings from previous scans with lifecycle status
     (new | open | acknowledged | suppressed | resolved) and first/last seen times."""
     rows = engine().store.list(status=status, category=category)
@@ -134,15 +136,15 @@ def list_findings(status: str | None = None, category: str | None = None) -> dic
 
 
 @mcp.tool(annotations=STATE)
-@audited("acknowledge_finding")
-def acknowledge_finding(finding_id: str, note: str = "") -> dict:
+@audited("acknowledge_finding", writes=True)
+def acknowledge_finding(finding_id: str, note: str = "", ctx: Context | None = None) -> dict:
     """Mark a finding as acknowledged (someone is on it). Changes infralens state only, never the cloud."""
     return {"finding_id": finding_id, "acknowledged": engine().acknowledge(finding_id, note)}
 
 
 @mcp.tool(annotations=STATE)
-@audited("suppress_finding")
-def suppress_finding(finding_id: str, reason: str) -> dict:
+@audited("suppress_finding", writes=True)
+def suppress_finding(finding_id: str, reason: str, ctx: Context | None = None) -> dict:
     """Hide a finding from future reports (e.g. 'intentional DR standby'). A reason is required.
     Changes infralens state only, never the cloud."""
     if not reason.strip():
@@ -152,14 +154,14 @@ def suppress_finding(finding_id: str, reason: str) -> dict:
 
 @mcp.tool(annotations=RO)
 @audited("savings_report")
-def savings_report() -> dict:
+def savings_report(ctx: Context | None = None) -> dict:
     """Proof of value: cost savings captured, cost savings still available, reliability alerts raised."""
     return engine().store.savings()
 
 
 @mcp.tool(annotations=RO)
 @audited("list_providers")
-def list_providers() -> dict:
+def list_providers(ctx: Context | None = None) -> dict:
     """Which cloud plugins are installed and which are enabled by policy."""
     return {"installed": available(), "enabled": engine().provider_names}
 
@@ -189,23 +191,29 @@ def investigate(service: str) -> str:
 
 # --- HTTP hosting with bearer-token auth ------------------------------------------------------------
 class BearerAuth:
-    """Minimal ASGI middleware: require `Authorization: Bearer $INFRALENS_API_TOKEN` (except /healthz)."""
+    """Minimal ASGI middleware: every request except /healthz needs a valid key, either a named key
+    (`infralens keys create`) or the shared INFRALENS_API_TOKEN. Which key it was is recorded per tool call
+    in the audit log, and its scope decides whether state-changing tools are allowed."""
 
-    def __init__(self, app, token: str):
-        self.app, self.token = app, token.encode()
+    def __init__(self, app):
+        self.app = app
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http" and scope.get("path") != "/healthz":
             headers = dict(scope.get("headers") or [])
-            got = headers.get(b"authorization", b"")
-            ok = got.startswith(b"Bearer ") and hmac.compare_digest(got[7:], self.token)
-            if not ok and os.environ.get("INFRALENS_ALLOW_QUERY_TOKEN") == "1":
+            got = headers.get(b"authorization", b"").decode("latin-1")
+            ident = resolve(got[7:]) if got.startswith("Bearer ") else None
+            if ident is None and os.environ.get("INFRALENS_ALLOW_QUERY_TOKEN") == "1":
                 # For MCP clients whose connector UI can't send headers. Demo use only: URLs get logged.
                 from urllib.parse import parse_qs
 
                 q = parse_qs((scope.get("query_string") or b"").decode())
-                ok = hmac.compare_digest(q.get("token", [""])[0].encode(), self.token)
-            if not ok:
+                token = q.get("token", [""])[0]
+                ident = resolve(token)
+                if ident is not None:  # pass it on as a header so the audit log can name the key
+                    scope = {**scope, "headers": [*(scope.get("headers") or []),
+                                                  (b"authorization", f"Bearer {token}".encode())]}
+            if ident is None:
                 await send({"type": "http.response.start", "status": 401,
                             "headers": [(b"content-type", b"application/json"),
                                         (b"www-authenticate", b"Bearer")]})
@@ -227,13 +235,12 @@ def http_app(bind_host: str = "127.0.0.1"):
         app = mcp.streamable_http_app(host=bind_host)
     except TypeError:  # pragma: no cover - SDK v1
         app = mcp.streamable_http_app()
-    token = os.environ.get("INFRALENS_API_TOKEN", "")
-    if not token:
+    if not auth_configured():
         if os.environ.get("INFRALENS_ALLOW_NO_AUTH") != "1":
-            raise SystemExit("Refusing to serve HTTP without INFRALENS_API_TOKEN "
-                             "(set INFRALENS_ALLOW_NO_AUTH=1 for local testing only).")
+            raise SystemExit("Refusing to serve HTTP without a key: run `infralens keys create <name>` or set "
+                             "INFRALENS_API_TOKEN (INFRALENS_ALLOW_NO_AUTH=1 for local testing only).")
         return app
-    return BearerAuth(app, token)
+    return BearerAuth(app)
 
 
 def serve(http: bool = False, host: str = "127.0.0.1", port: int = 8080) -> None:
