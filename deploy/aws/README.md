@@ -1,7 +1,9 @@
 # Deploy infralens to AWS (OpenTofu)
 
 Creates: 2 ECR repos · App Runner MCP server (HTTPS + bearer token) · daily Lambda + EventBridge
-Scheduler · encrypted S3 state bucket · Secrets Manager secrets · a **read-only** IAM policy.
+Scheduler · encrypted S3 state bucket · Secrets Manager secrets · a **read-only** IAM policy from the
+[`aws-readonly-role`](https://github.com/balakrishnagatla/infralens-modules/tree/main/modules/aws-readonly-role) module
+(describe/list/get only, with data reads such as S3 objects and secret values explicitly denied).
 Rough cost: App Runner's smallest size (~$5–25/mo depending on traffic) plus pennies for Lambda/S3/Secrets.
 
 ```bash
@@ -33,5 +35,14 @@ Issue if you set `github_repo` and add `GITHUB_TOKEN` to `agent_secrets`.
 
 **Multi-account:** run one stack per account, or extend the IAM role to assume a read-only role in each
 member account (on the roadmap).
+
+**Running infralens outside AWS** (laptop, CI, another cloud)? Use the same module to create a role to assume:
+
+```hcl
+module "infralens_readonly" {
+  source                 = "git::https://github.com/balakrishnagatla/infralens-modules.git//modules/aws-readonly-role?ref=aws-readonly-role/v0.1.0"
+  trusted_principal_arns = ["arn:aws:iam::123456789012:user/you"]
+}
+```
 
 **Tear down:** `tofu destroy`.

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **AWS deploy uses the shared [`aws-readonly-role`](https://github.com/balakrishnagatla/infralens-modules) module**
+  (pinned to `aws-readonly-role/v0.1.0`): same read-only permissions plus an explicit Deny on data reads, with only
+  infralens's own secrets and state file exempt. `deploy/aws/iam_policy.json` is removed.
 - **Kubernetes provider**: reliability alerts (CrashLoopBackOff, OOMKilled, Pending pods, NotReady nodes) with
   Deployment-rollout correlation; cost savings (unmounted volume claims, Released volumes, LoadBalancers with no
   ready backends); ownership gaps for unlabelled workloads; pod log search

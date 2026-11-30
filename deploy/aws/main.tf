@@ -3,7 +3,7 @@
 #   Ask mode:   App Runner runs the MCP server (HTTPS, bearer token) -> connect Claude / ChatGPT / ollmcp
 #   Watch mode: EventBridge Scheduler -> Lambda runs the daily scan -> report to S3 (+ GitHub Issue / Slack)
 #
-# Everything infralens can touch is READ-ONLY (see iam_policy.json). Images must exist in ECR first:
+# Everything infralens can touch is READ-ONLY (module aws-readonly-role from infralens-modules). Images must exist in ECR first:
 #   see deploy/aws/README.md for the 3 build/push commands.
 
 terraform {
@@ -92,11 +92,20 @@ resource "aws_secretsmanager_secret_version" "agent" {
 }
 
 # ---------------------------------------------------------------- read-only scanning permissions
-resource "aws_iam_policy" "readonly" {
-  name_prefix = "${local.name}-readonly-"
-  description = "infralens: read-only access for cost savings and reliability insights"
-  policy      = file("${path.module}/iam_policy.json")
-  tags        = local.tags
+# Shared, versioned module: read-only Allow + explicit Deny on data reads. infralens's own secrets
+# and state objects are exempt from the Deny; the inline policies below still scope who reads them.
+module "readonly" {
+  source = "git::https://github.com/balakrishnagatla/infralens-modules.git//modules/aws-readonly-role?ref=aws-readonly-role/v0.1.0"
+
+  name        = "${local.name}-readonly"
+  path        = "/" # keeps the existing policy in place on upgrade
+  create_role = false
+  data_read_exceptions = [
+    aws_secretsmanager_secret.api_token.arn,
+    aws_secretsmanager_secret.agent.arn,
+    "${aws_s3_bucket.state.arn}/*",
+  ]
+  tags = local.tags
 }
 
 # ---------------------------------------------------------------- ask mode: MCP server on App Runner
@@ -123,9 +132,14 @@ resource "aws_iam_role" "server" {
   tags = local.tags
 }
 
+moved {
+  from = aws_iam_policy.readonly
+  to   = module.readonly.aws_iam_policy.readonly
+}
+
 resource "aws_iam_role_policy_attachment" "server_readonly" {
   role       = aws_iam_role.server.name
-  policy_arn = aws_iam_policy.readonly.arn
+  policy_arn = module.readonly.policy_arn
 }
 
 resource "aws_iam_role_policy" "server_secret" {
@@ -187,7 +201,7 @@ resource "aws_iam_role" "agent" {
 
 resource "aws_iam_role_policy_attachment" "agent_readonly" {
   role       = aws_iam_role.agent.name
-  policy_arn = aws_iam_policy.readonly.arn
+  policy_arn = module.readonly.policy_arn
 }
 
 resource "aws_iam_role_policy_attachment" "agent_logs" {

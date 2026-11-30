@@ -162,7 +162,7 @@ or cron.
 
 - **AWS:** [`deploy/aws`](deploy/aws) (OpenTofu) creates the MCP server on App Runner (HTTPS + bearer token from
   Secrets Manager), the daily Lambda + EventBridge Scheduler, an encrypted state bucket and a
-  [least-privilege read-only IAM policy](deploy/aws/iam_policy.json).
+  [least-privilege read-only IAM policy](https://github.com/balakrishnagatla/infralens-modules/tree/main/modules/aws-readonly-role) (shared module, with an explicit Deny on data reads).
 - **Kubernetes:** [`deploy/kubernetes/rbac.yaml`](deploy/kubernetes/rbac.yaml) is a read-only ClusterRole
   (`get`/`list` only).
 - **Container:** non-root image; `docker run -p 127.0.0.1:8080:8080 -e INFRALENS_API_TOKEN=... <image>`.
