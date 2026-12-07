@@ -90,12 +90,22 @@ def main(argv: list[str] | None = None) -> int:
     fx.add_argument("--status", choices=["pending", "executed", "rejected", "failed", "expired", "running"])
     fx.add_argument("--yes", action="store_true", help="approve without the confirmation prompt")
 
+    pr = sub.add_parser("prove-readonly",
+                        help="check CloudTrail for write events by infralens's read-only identities (exit 1 if any)")
+    pr.add_argument("--principal", action="append",
+                    help="substring of the role ARN infralens runs as (repeatable; default: env "
+                         "INFRALENS_READONLY_PRINCIPALS or the deploy/aws roles infralens-server-, infralens-agent-)")
+    pr.add_argument("--hours", type=float, default=24.0, help="how far back to look (default 24, max 2160)")
+    pr.add_argument("--json", action="store_true")
+
     args = p.parse_args(argv)
 
     if args.cmd == "guard":
         return _guard(args)
     if args.cmd == "fixes":
         return _fixes(args)
+    if args.cmd == "prove-readonly":
+        return _prove_readonly(args)
     if args.cmd == "exit-report":
         from .exit_report import render_markdown as render_exit
 
@@ -143,6 +153,36 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{r['id']}  {r['status']:<12} {r['category']:<9} ${r['est_monthly_cost_usd']:>8.2f}  {r['title']}")
         return 0
     return 2
+
+
+DEFAULT_READONLY_PRINCIPALS = ["role/infralens-server-", "role/infralens-agent-"]
+
+
+def _prove_readonly(args, session=None) -> int:
+    """0 = no writes, 1 = writes found, 2 = CloudTrail unreadable somewhere."""
+    from datetime import timedelta
+
+    from .models import utcnow
+    from .readonly_proof import cloudtrail_writes, render
+
+    env = os.environ.get("INFRALENS_READONLY_PRINCIPALS", "")
+    principals = args.principal or [x.strip() for x in env.split(",") if x.strip()] or DEFAULT_READONLY_PRINCIPALS
+    hours = min(max(args.hours, 0.1), 2160.0)  # CloudTrail keeps 90 days
+    policy = load_policy(args.policy)
+    aws_opts = policy.provider_options.get("aws", {})
+    if session is None:
+        import boto3
+
+        session = boto3.session.Session(profile_name=aws_opts.get("profile"))
+    now = utcnow()
+    found, errors = cloudtrail_writes(session, aws_opts.get("regions") or policy.regions, principals,
+                                      now - timedelta(hours=hours), now,
+                                      endpoint_url=aws_opts.get("endpoint_url") or os.environ.get("AWS_ENDPOINT_URL"))
+    if args.json:
+        print(json.dumps({"principals": principals, "hours": hours, "writes": found, "errors": errors}, indent=2))
+    else:
+        print(render(found, errors, principals, hours))
+    return 1 if found else (2 if errors else 0)
 
 
 def _fixes(args) -> int:
