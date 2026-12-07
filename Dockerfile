@@ -1,5 +1,5 @@
 # MCP server image (Streamable HTTP on :8080). Also runs `infralens daily` for watch mode.
-FROM python:3.12-slim AS base
+FROM python:3.15-slim AS base
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
