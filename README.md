@@ -351,7 +351,9 @@ infralens prove-readonly --hours 168 --principal role/my-infralens-role --json
 ```
 
 It asks CloudTrail for write (`ReadOnly=false`) events made by those roles. Exit code `0` = no writes,
-`1` = writes found (each one is listed), `2` = CloudTrail could not be read in some region. Run it on a schedule
+`1` = writes found (each one is listed), `2` = CloudTrail could not be read in some region. `role/<name>`
+also matches a role with a path (`role/managed/<name>`). Sign-in, STS and CloudShell session events are not
+infrastructure changes, so they are skipped and counted (`--include-housekeeping` keeps them). Run it on a schedule
 or in CI next to the daily scan. Writes by the separate remediation role used for [approved fixes](#approved-fixes-off-by-default)
 are a different principal and are not counted. Limits: CloudTrail management events only (not S3 object or
 other data events), 90 days back, and events can take about 15 minutes to appear. The caller needs

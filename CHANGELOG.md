@@ -9,6 +9,11 @@
     `role/infralens-server-` and `role/infralens-agent-`, or `--principal` / `INFRALENS_READONLY_PRINCIPALS`)
     and exits 1 if there are any, 2 if CloudTrail can't be read. Writes by the approved-fixes remediation role
     are a different principal and are not counted
+- **From the first run on a real account:** `prove-readonly` reported a false PASS because the role had a path
+  (`role/managed/AccountFullAccessRole`); `role/<name>` now also matches roles with a path. Run from CloudShell,
+  it then flagged CloudShell's own session writes (CreateSession, PutCredentials, SendHeartBeat); sign-in, STS
+  and CloudShell housekeeping is now skipped and counted (`--include-housekeeping` keeps it). The scan's own
+  CloudTrail events were all reads
 
 ## 0.7.1 (2026-11-30)
 
