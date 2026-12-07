@@ -1,0 +1,111 @@
+"""Read-only proof: what infralens actually calls, and what CloudTrail says its roles did."""
+
+import json
+from datetime import datetime, timedelta, timezone
+
+from test_aws import R, aws, make_engine, seed  # noqa: F401  (`aws` is the moto fixture from test_aws)
+
+from infralens.cli import _prove_readonly
+from infralens.readonly_proof import cloudtrail_writes, is_read_operation, record_calls, writes_in
+
+
+def test_read_operation_names():
+    for op in ("DescribeVolumes", "ListBuckets", "GetMetricStatistics", "LookupEvents", "FilterLogEvents",
+               "BatchGetItem", "SearchResources"):
+        assert is_read_operation(op), op
+    for op in ("DeleteVolume", "StopInstances", "ReleaseAddress", "CreateTags", "PutObject", "UpdateFunctionCode",
+               "TerminateInstances", "AttachRolePolicy"):
+        assert not is_read_operation(op), op
+
+
+def test_every_aws_call_in_a_full_scan_is_a_read(aws):  # noqa: F811
+    """The CI gate: a new check that calls a write API fails here, whatever its tool description says."""
+    seed(aws)  # seeding writes; record only what infralens does afterwards
+    calls = record_calls(aws)
+    e, prov = make_engine(aws)
+    e.scan()
+    prov.recent_changes(datetime.now(timezone.utc) - timedelta(hours=1))
+    prov.search_logs("redis", minutes=60)
+    e.exit_report()
+    assert len(calls) > 20, "the recorder should see the scan's API calls"
+    assert writes_in(calls) == [], f"infralens made write calls: {writes_in(calls)}"
+
+
+def test_recorder_catches_a_write(aws):  # noqa: F811
+    calls = record_calls(aws)
+    ec2 = aws.client("ec2", region_name=R)
+    vol = ec2.create_volume(Size=1, AvailabilityZone=f"{R}a")
+    ec2.delete_volume(VolumeId=vol["VolumeId"])
+    assert writes_in(calls) == ["ec2:CreateVolume", "ec2:DeleteVolume"]
+
+
+# ---------------------------------------------------------------- live check against CloudTrail (faked)
+ACCT = "123456789012"
+
+
+def _event(name, role, source="ec2.amazonaws.com", resource=""):
+    detail = {"eventSource": source, "eventName": name, "userIdentity": {
+        "type": "AssumedRole", "arn": f"arn:aws:sts::{ACCT}:assumed-role/{role}/session",
+        "sessionContext": {"sessionIssuer": {"arn": f"arn:aws:iam::{ACCT}:role/{role}"}}}}
+    return {"EventName": name, "EventTime": datetime(2026, 12, 7, 9, tzinfo=timezone.utc), "EventSource": source,
+            "Resources": [{"ResourceName": resource}] if resource else [], "CloudTrailEvent": json.dumps(detail)}
+
+
+class FakeCloudTrail:
+    def __init__(self, events, fail=False):
+        self.events, self.fail, self.kwargs = events, fail, None
+
+    def get_paginator(self, _name):
+        return self
+
+    def paginate(self, **kwargs):
+        if self.fail:
+            raise RuntimeError("AccessDenied: cloudtrail:LookupEvents")
+        self.kwargs = kwargs
+        return [{"Events": self.events}]
+
+
+class FakeSession:
+    def __init__(self, ct):
+        self.ct = ct
+
+    def client(self, service, **_kw):
+        assert service == "cloudtrail"
+        return self.ct
+
+
+def test_cloudtrail_writes_only_counts_infralens_roles():
+    ct = FakeCloudTrail([
+        _event("StopInstances", "infralens-server-2026120700001", resource="i-0abc"),
+        _event("StopInstances", "infralens-remediation", resource="i-0def"),   # approved fix role: expected
+        _event("RunInstances", "platform-admin"),                               # a person, not infralens
+    ])
+    now = datetime.now(timezone.utc)
+    found, errors = cloudtrail_writes(FakeSession(ct), ["us-east-1"], ["role/infralens-server-"],
+                                      now - timedelta(hours=24), now)
+    assert errors == []
+    assert [f["event"] for f in found] == ["ec2.amazonaws.com:StopInstances"]
+    assert found[0]["resources"] == ["i-0abc"]
+    assert ct.kwargs["LookupAttributes"] == [{"AttributeKey": "ReadOnly", "AttributeValue": "false"}]
+
+
+class Args:
+    def __init__(self, **kw):
+        self.principal, self.hours, self.json, self.policy = None, 24.0, False, None
+        self.__dict__.update(kw)
+
+
+def test_prove_readonly_exit_codes(capsys, monkeypatch):
+    monkeypatch.delenv("INFRALENS_READONLY_PRINCIPALS", raising=False)
+    monkeypatch.setenv("INFRALENS_REGIONS", "us-east-1")
+    clean = FakeSession(FakeCloudTrail([_event("RunInstances", "platform-admin")]))
+    assert _prove_readonly(Args(), session=clean) == 0
+    assert "PASS" in capsys.readouterr().out
+
+    dirty = FakeSession(FakeCloudTrail([_event("DeleteVolume", "infralens-agent-x", resource="vol-1")]))
+    assert _prove_readonly(Args(), session=dirty) == 1
+    assert "FAIL: 1 write event" in capsys.readouterr().out
+
+    broken = FakeSession(FakeCloudTrail([], fail=True))
+    assert _prove_readonly(Args(json=True), session=broken) == 2
+    assert "AccessDenied" in json.loads(capsys.readouterr().out)["errors"][0]
