@@ -10,6 +10,13 @@ A tool marked "read-only" is only as read-only as the identity behind it. Two ch
 CloudTrail LookupEvents covers management events only (not S3 object or other data events), keeps
 90 days, and can lag by up to about 15 minutes. Writes made through the separate remediation role
 used by approved fixes are expected and are not counted, because that role is a different principal.
+
+Matching follows two lessons from the first run on a real account:
+- Roles can have a path (``role/managed/AccountFullAccessRole``), so ``role/<name>`` also matches
+  ``role/<any path>/<name>``.
+- Running infralens from AWS CloudShell makes the shell itself write (CreateSession, PutCredentials,
+  SendHeartBeat). Sign-in, STS and CloudShell housekeeping is not an infrastructure change, so it is
+  skipped and counted separately; ``include_housekeeping=True`` keeps it.
 """
 
 from __future__ import annotations
@@ -41,6 +48,22 @@ def writes_in(calls: list[tuple[str, str]]) -> list[str]:
     return sorted({f"{svc}:{op}" for svc, op in calls if not is_read_operation(op)})
 
 
+def _housekeeping(source: str, name: str) -> bool:
+    from .providers.aws import NOISE_EVENT_NAMES, NOISE_EVENT_SOURCES  # boto3 stays lazy there
+
+    return source in NOISE_EVENT_SOURCES or name in NOISE_EVENT_NAMES
+
+
+def principal_matches(pattern: str, arn: str) -> bool:
+    """`pattern` is a substring of the ARN; `role/<name>` also matches a role with a path before <name>."""
+    if pattern in arn:
+        return True
+    if pattern.startswith("role/") and ":role/" in arn:
+        name = arn.split(":role/", 1)[1].rsplit("/", 1)[-1]
+        return name.startswith(pattern[len("role/"):].rsplit("/", 1)[-1])
+    return False
+
+
 def _principal(detail: dict) -> str:
     ident = detail.get("userIdentity") or {}
     issuer = ((ident.get("sessionContext") or {}).get("sessionIssuer") or {}).get("arn", "")
@@ -48,10 +71,18 @@ def _principal(detail: dict) -> str:
 
 
 def cloudtrail_writes(session: Any, regions: list[str], principals: list[str], since: datetime,
-                      until: datetime, endpoint_url: str | None = None) -> tuple[list[dict], list[str]]:
-    """Write (ReadOnly=false) management events made by any of `principals` (substring of the role ARN)."""
+                      until: datetime, endpoint_url: str | None = None, include_housekeeping: bool = False,
+                      skipped: dict | None = None) -> tuple[list[dict], list[str]]:
+    """Write (ReadOnly=false) management events made by any of `principals` (see principal_matches).
+
+    Sign-in/STS/CloudShell housekeeping is left out unless include_housekeeping; pass a dict as `skipped`
+    to get {"housekeeping": n}.
+    """
     found: list[dict] = []
     errors: list[str] = []
+    if skipped is None:
+        skipped = {}
+    skipped.setdefault("housekeeping", 0)
     for region in regions:
         kw = {"region_name": region}
         if endpoint_url:
@@ -68,12 +99,16 @@ def cloudtrail_writes(session: Any, regions: list[str], principals: list[str], s
                     except ValueError:
                         detail = {}
                     who = _principal(detail)
-                    if not any(p in who for p in principals):
+                    if not any(principal_matches(p, who) for p in principals):
+                        continue
+                    source = detail.get("eventSource", e.get("EventSource", ""))
+                    if not include_housekeeping and _housekeeping(source, e.get("EventName", "")):
+                        skipped["housekeeping"] += 1
                         continue
                     found.append({
                         "region": region,
                         "time": str(e.get("EventTime", "")),
-                        "event": f"{detail.get('eventSource', e.get('EventSource', ''))}:{e.get('EventName', '')}",
+                        "event": f"{source}:{e.get('EventName', '')}",
                         "principal": who,
                         "resources": [r.get("ResourceName", "") for r in e.get("Resources", [])[:3]],
                     })
@@ -82,7 +117,8 @@ def cloudtrail_writes(session: Any, regions: list[str], principals: list[str], s
     return sorted(found, key=lambda f: f["time"], reverse=True), errors
 
 
-def render(found: list[dict], errors: list[str], principals: list[str], hours: float) -> str:
+def render(found: list[dict], errors: list[str], principals: list[str], hours: float,
+           housekeeping: int = 0) -> str:
     who = ", ".join(principals)
     lines = [f"Read-only proof for {who}, last {hours:g}h (CloudTrail management events)"]
     if found:
@@ -93,5 +129,8 @@ def render(found: list[dict], errors: list[str], principals: list[str], hours: f
         lines.append("UNKNOWN: CloudTrail could not be read in every region")
     else:
         lines.append("PASS: no write events")
+    if housekeeping:
+        lines.append(f"  ({housekeeping} sign-in/STS/CloudShell housekeeping event(s) skipped; "
+                     "--include-housekeeping shows them)")
     lines += [f"  error: {e}" for e in errors]
     return "\n".join(lines)

@@ -96,6 +96,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="substring of the role ARN infralens runs as (repeatable; default: env "
                          "INFRALENS_READONLY_PRINCIPALS or the deploy/aws roles infralens-server-, infralens-agent-)")
     pr.add_argument("--hours", type=float, default=24.0, help="how far back to look (default 24, max 2160)")
+    pr.add_argument("--include-housekeeping", action="store_true",
+                    help="also count sign-in, STS and CloudShell session events (skipped by default)")
     pr.add_argument("--json", action="store_true")
 
     args = p.parse_args(argv)
@@ -175,13 +177,17 @@ def _prove_readonly(args, session=None) -> int:
 
         session = boto3.session.Session(profile_name=aws_opts.get("profile"))
     now = utcnow()
+    skipped: dict = {}
     found, errors = cloudtrail_writes(session, aws_opts.get("regions") or policy.regions, principals,
                                       now - timedelta(hours=hours), now,
-                                      endpoint_url=aws_opts.get("endpoint_url") or os.environ.get("AWS_ENDPOINT_URL"))
+                                      endpoint_url=aws_opts.get("endpoint_url") or os.environ.get("AWS_ENDPOINT_URL"),
+                                      include_housekeeping=getattr(args, "include_housekeeping", False),
+                                      skipped=skipped)
     if args.json:
-        print(json.dumps({"principals": principals, "hours": hours, "writes": found, "errors": errors}, indent=2))
+        print(json.dumps({"principals": principals, "hours": hours, "writes": found, "errors": errors,
+                          "housekeeping_skipped": skipped["housekeeping"]}, indent=2))
     else:
-        print(render(found, errors, principals, hours))
+        print(render(found, errors, principals, hours, housekeeping=skipped["housekeeping"]))
     return 1 if found else (2 if errors else 0)
 
 
