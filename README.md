@@ -323,8 +323,10 @@ daily report) or ship the log to append-only storage.
 
 ## Safety model
 
-- **Read-only.** Providers only call describe/list/get APIs, and the shipped IAM policy and RBAC role enforce it.
-  CI proves the Kubernetes role can't delete anything.
+- **Read-only, and proven.** Providers only call describe/list/get APIs, and the shipped IAM policy and RBAC role
+  enforce it. CI proves the Kubernetes role can't delete anything, and records every AWS API call a full scan makes:
+  any write call fails the build. On a live account, `infralens prove-readonly` checks CloudTrail for write events
+  by infralens's own roles and exits 1 if it finds any (see [Read-only proof](#read-only-proof)).
 - **Suggest by default; act only with approval.** Actions are commands for a human to run. With approved fixes
   turned on, an agent can only propose; a person approves, and a separate narrow role carries it out.
 - **Secrets never reach the AI.** Passwords, tokens, keys, JWTs and connection strings are masked in evidence,
@@ -337,6 +339,23 @@ daily report) or ship the log to append-only storage.
   hashes, and binds to `127.0.0.1` unless told otherwise.
 - **Supply chain.** CodeQL, Bandit, pip-audit and Trivy on every PR; third-party Actions pinned to commit SHAs;
   Dependabot; protected `main`. See [SECURITY.md](SECURITY.md).
+
+### Read-only proof
+
+A tool described as read-only is only as read-only as the identity it runs as. So infralens checks what it
+actually did:
+
+```bash
+infralens prove-readonly            # last 24h, roles infralens-server-* and infralens-agent-*
+infralens prove-readonly --hours 168 --principal role/my-infralens-role --json
+```
+
+It asks CloudTrail for write (`ReadOnly=false`) events made by those roles. Exit code `0` = no writes,
+`1` = writes found (each one is listed), `2` = CloudTrail could not be read in some region. Run it on a schedule
+or in CI next to the daily scan. Writes by the separate remediation role used for [approved fixes](#approved-fixes-off-by-default)
+are a different principal and are not counted. Limits: CloudTrail management events only (not S3 object or
+other data events), 90 days back, and events can take about 15 minutes to appear. The caller needs
+`cloudtrail:LookupEvents`.
 
 ## Configuration
 
@@ -375,6 +394,7 @@ pip install -e ".[aws,k8s,dev]" && pytest -q && ruff check src tests demo
 - [x] Approved fixes: agent proposes, a person approves in Slack or the CLI (v0.5)
 - [x] Cloud exit report: lock-in score and egress cost (v0.6)
 - [x] Per-agent policies and OAuth / OIDC sign-in (v0.7)
+- [x] Read-only proof: CI gate on every AWS call, CloudTrail check on a live account
 - [ ] Multi-account AWS (assume a read-only role per account)
 - [ ] OAuth 2.1 for the hosted MCP server
 - [ ] Actual costs from Cost Explorer / Azure Cost Management alongside list-price estimates

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Read-only proof.** A tool is only as read-only as the identity behind it, so infralens now checks what it did:
+  - CI records every AWS API call a full scan makes (savings, incidents, changes, log search, exit report) and
+    fails if any of them is not a read (`Describe`/`Get`/`List`/`Lookup`/`Filter`/`Search`/`BatchGet`)
+  - `infralens prove-readonly` looks up CloudTrail write events made by infralens's own roles (default
+    `role/infralens-server-` and `role/infralens-agent-`, or `--principal` / `INFRALENS_READONLY_PRINCIPALS`)
+    and exits 1 if there are any, 2 if CloudTrail can't be read. Writes by the approved-fixes remediation role
+    are a different principal and are not counted
+
 ## 0.7.1 (2026-11-30)
 
 From the first live test on a real AWS account (scan, exit report, Agent Guard and an approved fix all worked):
