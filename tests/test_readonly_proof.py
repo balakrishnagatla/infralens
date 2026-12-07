@@ -6,7 +6,13 @@ from datetime import datetime, timedelta, timezone
 from test_aws import R, aws, make_engine, seed  # noqa: F401  (`aws` is the moto fixture from test_aws)
 
 from infralens.cli import _prove_readonly
-from infralens.readonly_proof import cloudtrail_writes, is_read_operation, record_calls, writes_in
+from infralens.readonly_proof import (
+    cloudtrail_writes,
+    is_read_operation,
+    principal_matches,
+    record_calls,
+    writes_in,
+)
 
 
 def test_read_operation_names():
@@ -43,10 +49,10 @@ def test_recorder_catches_a_write(aws):  # noqa: F811
 ACCT = "123456789012"
 
 
-def _event(name, role, source="ec2.amazonaws.com", resource=""):
+def _event(name, role, source="ec2.amazonaws.com", resource="", path=""):
     detail = {"eventSource": source, "eventName": name, "userIdentity": {
         "type": "AssumedRole", "arn": f"arn:aws:sts::{ACCT}:assumed-role/{role}/session",
-        "sessionContext": {"sessionIssuer": {"arn": f"arn:aws:iam::{ACCT}:role/{role}"}}}}
+        "sessionContext": {"sessionIssuer": {"arn": f"arn:aws:iam::{ACCT}:role/{path}{role}"}}}}
     return {"EventName": name, "EventTime": datetime(2026, 12, 7, 9, tzinfo=timezone.utc), "EventSource": source,
             "Resources": [{"ResourceName": resource}] if resource else [], "CloudTrailEvent": json.dumps(detail)}
 
@@ -89,9 +95,37 @@ def test_cloudtrail_writes_only_counts_infralens_roles():
     assert ct.kwargs["LookupAttributes"] == [{"AttributeKey": "ReadOnly", "AttributeValue": "false"}]
 
 
+def test_role_paths_match():
+    arn = f"arn:aws:iam::{ACCT}:role/managed/AccountFullAccessRole"
+    assert principal_matches("role/AccountFullAccessRole", arn)      # found on a real account: path in between
+    assert principal_matches("AccountFullAccessRole", arn)
+    assert principal_matches("role/infralens-server-", f"arn:aws:iam::{ACCT}:role/infralens-server-20261207")
+    assert not principal_matches("role/infralens-server-", f"arn:aws:iam::{ACCT}:role/platform-admin")
+    assert not principal_matches("role/infralens-server-", f"arn:aws:iam::{ACCT}:role/infralens-agent-x")
+
+
+def test_cloudshell_housekeeping_skipped_but_counted():
+    """From the first live run: CloudShell's own session writes are not infrastructure changes."""
+    ct = FakeCloudTrail([
+        _event("CreateSession", "AccountFullAccessRole", source="cloudshell.amazonaws.com", path="managed/"),
+        _event("PutCredentials", "AccountFullAccessRole", source="cloudshell.amazonaws.com", path="managed/"),
+        _event("DeleteVolume", "AccountFullAccessRole", resource="vol-9", path="managed/"),
+    ])
+    now = datetime.now(timezone.utc)
+    skipped: dict = {}
+    found, _ = cloudtrail_writes(FakeSession(ct), ["us-east-2"], ["role/AccountFullAccessRole"],
+                                 now - timedelta(hours=1), now, skipped=skipped)
+    assert [f["event"] for f in found] == ["ec2.amazonaws.com:DeleteVolume"]
+    assert skipped == {"housekeeping": 2}
+    found, _ = cloudtrail_writes(FakeSession(ct), ["us-east-2"], ["role/AccountFullAccessRole"],
+                                 now - timedelta(hours=1), now, include_housekeeping=True)
+    assert len(found) == 3
+
+
 class Args:
     def __init__(self, **kw):
         self.principal, self.hours, self.json, self.policy = None, 24.0, False, None
+        self.include_housekeeping = False
         self.__dict__.update(kw)
 
 
