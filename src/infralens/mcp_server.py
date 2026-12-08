@@ -19,6 +19,7 @@ from mcp.types import ToolAnnotations
 from . import __version__, safety
 from .engine import Engine
 from .keys import auth_configured, resolve
+from .models import utcnow
 from .policy import load_policy
 from .providers import available
 from .safety import audited, mask
@@ -227,6 +228,45 @@ def list_fixes(status: str | None = None, ctx: Context | None = None) -> dict:
     return {"count": len(rows), "fixes": rows}
 
 
+def _visible_findings(ctx: Context | None) -> list[dict]:
+    """Findings this caller may see: the agent rules are applied before anything is totalled, so counts,
+    resources and savings never reveal what the list hides."""
+    rule = _rule_for(safety.caller(ctx)["actor"])
+    return [f for f in engine().store.list() if rule is None or rule.allows_finding(f)]
+
+
+@mcp.tool(annotations=RO)
+@audited("service_context")
+def service_context(service: str, ctx: Context | None = None) -> dict:
+    """Everything known about one service in a single call: owner, resources, open findings, cost savings
+    captured and available, reliability alerts in the last 30 days, and matching runbooks. Every item carries
+    its `source` (file path or "infralens store") and `as_of` time, so cite them and mention anything marked
+    stale. Read-only."""
+    from . import context as _ctx
+
+    return mask(_ctx.service_context(service, engine().policy, _visible_findings(ctx), utcnow()))
+
+
+@mcp.tool(annotations=RO)
+@audited("list_services")
+def list_services(ctx: Context | None = None) -> dict:
+    """Services from the catalog plus any `service` tag seen on discoveries, with owner and open findings."""
+    from . import context as _ctx
+
+    rows = _ctx.list_services(engine().policy, _visible_findings(ctx))
+    return mask({"count": len(rows), "services": rows})
+
+
+@mcp.tool(annotations=RO)
+@audited("who_owns")
+def who_owns(resource_id: str, ctx: Context | None = None) -> dict:
+    """Who owns a cloud resource: owner and team from its tags and any catalog service it belongs to, each
+    with its source and as-of time. Says so when the resource is unknown."""
+    from . import context as _ctx
+
+    return mask(_ctx.who_owns(resource_id, engine().policy, _visible_findings(ctx)))
+
+
 @mcp.custom_route("/.well-known/oauth-protected-resource", methods=["GET"])
 async def oauth_metadata(request):  # noqa: ANN001
     from starlette.responses import JSONResponse
@@ -285,7 +325,9 @@ def morning_check() -> str:
 @mcp.prompt()
 def investigate(service: str) -> str:
     """Investigate an incident for one service."""
-    return (f"Investigate why '{service}' is unhealthy. Use find_incidents, what_changed (last 6 hours) and "
+    return (f"Investigate why '{service}' is unhealthy. Start with service_context for '{service}' (owner, "
+            "resources, open findings, runbooks, each with its source and age). "
+            "Then use find_incidents, what_changed (last 6 hours) and "
             f"search_logs for errors in {service}. Give: what is broken, since when, the most likely cause "
             "with evidence, and the exact command a human should run to fix or roll back.")
 

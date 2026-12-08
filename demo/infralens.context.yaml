@@ -1,0 +1,6 @@
+# Try ops context on the mock provider (paths are relative to this file):
+#   INFRALENS_PROVIDERS=mock INFRALENS_POLICY=demo/infralens.context.yaml infralens context payment-api
+providers: [mock]
+context:
+  catalog_paths: [context]
+  runbook_paths: [context/runbooks]

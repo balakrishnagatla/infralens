@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Ops context for agents.** `service_context`, `list_services` and `who_owns` (MCP tools) and
+  `infralens context|services|owner` (CLI) answer "who owns this, what is it running on, what is open, which
+  runbook applies" in one call. Every item carries its source (file path or "infralens store") and as-of time,
+  and sources older than `context.stale_after_days` are flagged stale
+  - Reads a Backstage-format `catalog-info.yaml` (Component, System, Resource; `infralens.io/selector` and
+    `infralens.io/runbooks` annotations) and markdown runbooks with optional `services` / `checks` front matter
+  - Local and read-only: symlinks and files outside the configured folder are skipped, 1000 files per folder,
+    256 KB per file, bad files reported in `notes`; runbook excerpts have secrets masked
+  - Agent rules (`deny_envs`, ...) apply, so hidden findings never leak through counts or resources
+  - New policy section `context:`; the `investigate` prompt starts with `service_context`
 - **Read-only proof.** A tool is only as read-only as the identity behind it, so infralens now checks what it did:
   - CI records every AWS API call a full scan makes (savings, incidents, changes, log search, exit report) and
     fails if any of them is not a read (`Describe`/`Get`/`List`/`Lookup`/`Filter`/`Search`/`BatchGet`)
