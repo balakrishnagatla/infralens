@@ -1,0 +1,27 @@
+# Backstage catalog format (https://backstage.io/docs/features/software-catalog/descriptor-format).
+# infralens reads Component, System and Resource entities. Without an infralens.io/selector annotation a
+# service matches cloud resources tagged service=<metadata.name>.
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: payment-api
+  description: Card payments API
+  annotations:
+    infralens.io/selector: "service=payment-api"
+    infralens.io/runbooks: "payment-api.md"
+spec:
+  type: service
+  lifecycle: production
+  owner: group:payments
+  system: checkout
+---
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: orders
+  description: Order management service and its database
+spec:
+  type: service
+  lifecycle: production
+  owner: group:orders
+  system: checkout

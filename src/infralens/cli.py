@@ -100,6 +100,14 @@ def main(argv: list[str] | None = None) -> int:
                     help="also count sign-in, STS and CloudShell session events (skipped by default)")
     pr.add_argument("--json", action="store_true")
 
+    sub.add_parser("services", help="list services (catalog and tags) with owner and open findings")
+    cx = sub.add_parser("context", help="owner, resources, findings, savings and runbooks for one service")
+    cx.add_argument("service")
+    cx.add_argument("--json", action="store_true")
+    ow = sub.add_parser("owner", help="who owns a resource, with the source of the answer")
+    ow.add_argument("resource_id")
+    ow.add_argument("--json", action="store_true")
+
     args = p.parse_args(argv)
 
     if args.cmd == "guard":
@@ -149,12 +157,65 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "savings":
         print(json.dumps(eng.store.savings(), indent=2))
         return 0
+    if args.cmd in ("services", "context", "owner"):
+        return _context_cmd(args, eng)
     if args.cmd == "findings":
         rows = eng.store.list(status=args.status, category=args.category)
         for r in rows:
             print(f"{r['id']}  {r['status']:<12} {r['category']:<9} ${r['est_monthly_cost_usd']:>8.2f}  {r['title']}")
         return 0
     return 2
+
+
+def _who(o: dict | None) -> str:
+    if not o or not o.get("value"):
+        return "unknown"
+    return f"{o['value']} (from {o['source']}, as of {(o.get('as_of') or '?')[:10]})"
+
+
+def _context_cmd(args, eng: Engine) -> int:
+    from . import context as ctx
+    from .models import utcnow
+
+    findings = eng.store.list()
+    if not findings:  # first run: scan so there is something to show
+        eng.scan()
+        findings = eng.store.list()
+    if args.cmd == "services":
+        rows = ctx.list_services(eng.policy, findings)
+        for r in rows:
+            cat = "catalog" if r["in_catalog"] else "tags"
+            print(f"{r['service']:<24} {r['owner'] or 'no owner':<20} {r['open_findings']:>3} open  [{cat}]")
+        return 0
+    if args.cmd == "owner":
+        r = ctx.who_owns(args.resource_id, eng.policy, findings)
+        if args.json:
+            print(json.dumps(r, indent=2))
+        elif not r["found"]:
+            print(r["message"])
+        else:
+            print(f"{r['resource_id']}: owner {_who(r['owner'])}; team {_who(r['team'])}; env {r['env'] or 'unknown'}")
+            for s in r["services"]:
+                print(f"  service {s['service']} owned by {s['owner']} (from {s['source']})")
+        return 0
+    c = ctx.service_context(args.service, eng.policy, findings, utcnow())
+    if args.json:
+        print(json.dumps(c, indent=2))
+        return 0
+    sv = c["savings"]
+    print(f"{c['service']}" + (f" - {c['description']}" if c["description"] else ""))
+    print(f"  owner: {_who(c['owner'])}")
+    print(f"  resources: {len(c['resources'])}   open findings: {len(c['findings'])}   "
+          f"reliability alerts (30d): {c['incidents_last_30d']}")
+    print(f"  cost savings: ${sv['available_monthly_usd']:.2f}/mo available, "
+          f"${sv['captured_monthly_usd']:.2f}/mo captured ({sv['resolved_count']} resolved)")
+    for r in c["runbooks"]:
+        print(f"  runbook: {r['title']} ({r['path']})")
+    for s in c["sources"]:
+        print(f"  source: {s['source']} as of {(s['as_of'] or '?')[:10]}" + (" [stale]" if s["stale"] else ""))
+    for n in c["notes"]:
+        print(f"  note: {n}")
+    return 0
 
 
 DEFAULT_READONLY_PRINCIPALS = ["role/infralens-server-", "role/infralens-agent-"]

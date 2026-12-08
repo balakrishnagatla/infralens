@@ -162,6 +162,7 @@ Then ask:
 | `list_findings` · `acknowledge_finding` · `suppress_finding` | Triage. Changes infralens' own state, **never the cloud** |
 | `savings_report` | Cost savings captured and still available |
 | `list_providers` | Installed and enabled providers |
+| `service_context` · `list_services` · `who_owns` | Owner, resources, findings, savings and runbooks for a service, each with source and as-of time ([details](#ops-context-for-agents)) |
 
 Plus the prompts `morning_check` and `investigate(service)`.
 
@@ -292,6 +293,54 @@ Tokens need the `infralens:read` scope (`infralens:state` to change state). The 
 (`oauth:<client>`) and the signed-in person becomes `on_behalf_of`, both taken from the signed token. MCP clients
 find the provider through `/.well-known/oauth-protected-resource`. Named keys keep working alongside.
 
+## Ops context for agents
+
+One MCP call, `service_context`, gives an agent everything about a service: who owns it, its resources, open
+findings, cost savings captured and still available, reliability alerts from the last 30 days, and the runbooks
+that apply. **Every item carries its source** (a file path, or `infralens store`) **and an as-of time.** An agent
+can cite where a fact came from, and see when the owner record or runbook was last touched, so a 2-year-old
+catalog entry is flagged `stale` instead of being trusted blindly. Provenance first, then freshness.
+
+Inputs are local and read-only, with no new dependencies. Point the policy at a service catalog in
+[Backstage](https://backstage.io) format (`catalog-info.yaml`, so an existing catalog works as is) and a folder of
+markdown runbooks:
+
+```yaml
+context:
+  catalog_paths: [catalog]        # every *.yaml / *.yml below, multi-document files fine
+  runbook_paths: [runbooks]       # every *.md below
+  stale_after_days: 180           # sources older than this are marked stale
+```
+
+Relative paths are resolved against the policy file's folder (the current directory if there is no policy file).
+Files are read with limits: symlinks and files that resolve outside the folder are skipped, at most 1000 files per
+folder and 256 KB per file; unreadable or invalid files are listed in the result's `notes`, never an error.
+
+- Backstage `Component`, `System` and `Resource` entities become services (`spec.owner`, `spec.system`,
+  `spec.lifecycle`). A service maps to cloud resources by the `infralens.io/selector` annotation, for example
+  `"team=payments,env=prod"` (comma = AND, exact tag match); without it the selector is `service=<name>`.
+- A runbook matches a service by `services: [..]` in its YAML front matter, a file name equal to the service name,
+  or the service's `infralens.io/runbooks` annotation. `checks: [alarm_firing, ...]` in the front matter attaches
+  it to findings with that check. Excerpts have secrets masked.
+- Owner comes from the catalog, else the most common `owner` tag on the service's resources, else it says there is
+  none.
+
+| Tool | What it returns |
+|---|---|
+| `service_context` | Owner, resources, open findings, savings captured and available, alerts in 30 days, runbooks, with sources |
+| `list_services` | Catalog services plus any `service` tag seen, with owner and open findings |
+| `who_owns` | Owner and team of one resource, and the catalog services it belongs to |
+
+The per-agent rules above apply: an agent with `deny_envs: [prod]` gets no prod findings, resources or totals
+from these tools. The `investigate` prompt now starts with `service_context`.
+
+```bash
+INFRALENS_PROVIDERS=mock INFRALENS_POLICY=demo/infralens.context.yaml infralens context payment-api
+infralens services                   # every service with owner and open findings
+infralens owner payment-api-5xx-rate # who owns one resource, and where that answer came from
+infralens context payment-api --json
+```
+
 ## Audit log and keys
 
 Give each agent or team its own key, so the audit log can tell them apart:
@@ -397,6 +446,7 @@ pip install -e ".[aws,k8s,dev]" && pytest -q && ruff check src tests demo
 - [x] Cloud exit report: lock-in score and egress cost (v0.6)
 - [x] Per-agent policies and OAuth / OIDC sign-in (v0.7)
 - [x] Read-only proof: CI gate on every AWS call, CloudTrail check on a live account
+- [x] Ops context: owners, runbooks and history for a service, each with source and as-of time (v0.8)
 - [ ] Multi-account AWS (assume a read-only role per account)
 - [ ] OAuth 2.1 for the hosted MCP server
 - [ ] Actual costs from Cost Explorer / Azure Cost Management alongside list-price estimates

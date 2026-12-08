@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 
 class SavingsPolicy(BaseModel):
@@ -31,6 +31,15 @@ class IncidentPolicy(BaseModel):
 
 class OwnershipPolicy(BaseModel):
     required_tags: list[str] = Field(default_factory=lambda: ["owner", "team", "env"])
+
+
+class ContextPolicy(BaseModel):
+    """Where ops context reads from. Relative paths are resolved against the policy file's folder
+    (the current directory when no policy file was loaded)."""
+
+    catalog_paths: list[str] = Field(default_factory=list)   # dirs of Backstage catalog-info.yaml files
+    runbook_paths: list[str] = Field(default_factory=list)   # dirs of markdown runbooks
+    stale_after_days: int = 180                              # a source older than this is flagged stale
 
 
 class AgentRule(BaseModel):
@@ -79,6 +88,8 @@ class Policy(BaseModel):
     ownership: OwnershipPolicy = Field(default_factory=OwnershipPolicy)
     provider_options: dict[str, dict[str, Any]] = Field(default_factory=dict)
     agents: list[AgentRule] = Field(default_factory=list)
+    context: ContextPolicy = Field(default_factory=ContextPolicy)
+    _base_dir: Path | None = PrivateAttr(default=None)
 
     def agent_rule(self, actor: str) -> AgentRule | None:
         return next((r for r in self.agents if r.matches(actor)), None)
@@ -111,4 +122,7 @@ def load_policy(path: str | Path | None = None) -> Policy:
         data["providers"] = [p.strip() for p in os.environ["INFRALENS_PROVIDERS"].split(",") if p.strip()]
     if os.environ.get("INFRALENS_REGIONS"):
         data["regions"] = [r.strip() for r in os.environ["INFRALENS_REGIONS"].split(",") if r.strip()]
-    return Policy.model_validate(data)
+    policy = Policy.model_validate(data)
+    if path is not None and Path(path).exists():
+        policy._base_dir = Path(path).resolve().parent
+    return policy
