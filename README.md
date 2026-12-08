@@ -9,6 +9,7 @@
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![python](https://img.shields.io/badge/python-3.11%20|%203.12%20|%203.13-blue)
 ![MCP](https://img.shields.io/badge/MCP-server-14b8a6)
+[![infralens MCP server](https://glama.ai/mcp/servers/balakrishnagatla/infralens/badges/score.svg)](https://glama.ai/mcp/servers/balakrishnagatla/infralens)
 
 **An open-source MCP server that lets any AI agent discover cloud cost savings and catch reliability issues
 early, across AWS, Azure and Kubernetes. Read-only by design; any fix needs a person's approval.**
@@ -122,6 +123,10 @@ export UV_CACHE_DIR=/tmp/uv UV_PYTHON_INSTALL_DIR=/tmp/uv-python
 uv venv --python 3.12 /tmp/il && source /tmp/il/bin/activate && uv pip install "infralens-mcp[aws]"
 INFRALENS_PROVIDERS=aws INFRALENS_REGIONS=$AWS_REGION infralens scan
 ```
+
+**Try it before installing:** infralens is listed on [Glama](https://glama.ai/mcp/servers/balakrishnagatla/infralens).
+There you can browse its tools, see its quality score, and test it online with the
+[MCP Inspector](https://glama.ai/mcp/inspector).
 
 ## Connect your AI
 
