@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 (2026-12-08)
 
 - **Ops context for agents.** `service_context`, `list_services` and `who_owns` (MCP tools) and
   `infralens context|services|owner` (CLI) answer "who owns this, what is it running on, what is open, which
