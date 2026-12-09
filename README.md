@@ -10,9 +10,12 @@
 ![python](https://img.shields.io/badge/python-3.11%20|%203.12%20|%203.13-blue)
 ![MCP](https://img.shields.io/badge/MCP-server-14b8a6)
 [![infralens MCP server](https://glama.ai/mcp/servers/balakrishnagatla/infralens/badges/score.svg)](https://glama.ai/mcp/servers/balakrishnagatla/infralens)
+[![listed on mcpservers.org](https://img.shields.io/badge/mcpservers.org-listed-0a7cff)](https://mcpservers.org/servers/balakrishnagatla/infralens)
 
 **An open-source MCP server that lets any AI agent discover cloud cost savings and catch reliability issues
 early, across AWS, Azure and Kubernetes. Read-only by design; any fix needs a person's approval.**
+
+<sub>infralens by [balakrishnagatla](https://github.com/balakrishnagatla) · PyPI `infralens-mcp` · MCP Registry `io.github.balakrishnagatla/infralens`. Not affiliated with other projects named "InfraLens".</sub>
 
 ![infralens: discover cloud cost savings and catch reliability issues early](docs/images/social-preview.png)
 
