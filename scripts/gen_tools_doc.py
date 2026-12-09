@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import sys
 from pathlib import Path
@@ -86,8 +87,8 @@ def render() -> str:
     for t in tools:
         schema = dict(t.output_schema or {})
         examples = schema.get("examples") or []
-        summary = f"**Output** (`{schema.get('title', 'object')}`): {(schema.get('description') or '').strip()}"
-        out += ["", f"## {t.name}", "", (t.description or "").strip(), "", "**Inputs**", "",
+        summary = f"**Output** (`{schema.get('title', 'object')}`): {inspect.cleandoc(schema.get('description') or '')}"
+        out += ["", f"## {t.name}", "", inspect.cleandoc(t.description or ""), "", "**Inputs**", "",
                 *_inputs(t.input_schema), "", summary, "", *_outputs(schema)]
         if examples:
             out += ["", "**Example output**", "", "```json", json.dumps(examples[0], indent=2), "```"]
