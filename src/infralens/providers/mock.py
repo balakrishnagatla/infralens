@@ -76,6 +76,37 @@ class MockProvider(Provider):
                     tags={"env": "sandbox", "owner": "intern"}),
         ]
 
+    # -- billed costs: behaves as if Cost Explorer were enabled; clearly mock data ----------
+    MOCK_MONTHLY = {  # service -> typical 30-day billed USD (the mock account's list-price waste is inside these)
+        "Amazon Elastic Compute Cloud - Compute": 4210.40, "Amazon Relational Database Service": 2385.15,
+        "EC2 - Other": 962.80, "Amazon Simple Storage Service": 641.30, "Amazon Elastic Container Service": 512.00,
+        "AWSELB": 233.70, "Amazon CloudWatch": 187.45, "Amazon Virtual Private Cloud": 142.60,
+        "AWS Lambda": 64.20, "Amazon DynamoDB": 58.90, "Tax": 0.0}
+    MOCK_RESOURCE_MONTHLY = {  # billed 30-day cost of the mock findings' resources
+        "vol-0a1b2c3d4e5f60001": 52.10, "i-0f9e8d7c6b5a40002": 281.63, "db-staging-orders-old": 168.40,
+        "eipalloc-0123456789abc0004": 3.72}
+
+    def cost_explorer_enabled(self) -> bool:
+        return True
+
+    def billed_costs(self, store=None, refresh: bool = False, services=None, fetch: bool = True) -> list[dict]:
+        daily = []
+        for d in range(30):
+            day = (self.now - timedelta(days=29 - d)).date()
+            wobble = 1 + 0.06 * (((d * 7) % 5) - 2) / 2          # deterministic, weekday-ish variation
+            for svc, month in self.MOCK_MONTHLY.items():
+                if month:
+                    daily.append({"date": day.isoformat(), "service": svc, "usd": round(month / 30 * wobble, 4)})
+        return [{"cloud": "mock", "account": self.account, "source": "AWS Cost Explorer", "mock": True,
+                 "fetched_at": self.now.isoformat(), "currency": "USD",
+                 "start": (self.now - timedelta(days=29)).date().isoformat(), "end": self.now.date().isoformat(),
+                 "daily": daily, "resource_monthly_usd": dict(self.MOCK_RESOURCE_MONTHLY),
+                 "resource_fetched_at": self.now.isoformat(),
+                 "notes": ["Mock data: not a real bill."]}]
+
+    def cached_billed_costs(self, store=None) -> list[dict]:
+        return self.billed_costs()
+
     def find_incidents(self) -> list[Finding]:
         spike_start = self.now - timedelta(minutes=38)
         return [

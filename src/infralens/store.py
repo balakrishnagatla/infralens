@@ -29,6 +29,13 @@ CREATE TABLE IF NOT EXISTS findings (
   note TEXT,
   payload TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS cost_cache (
+  account_key TEXT NOT NULL,          -- "<cloud>:<account>"
+  kind TEXT NOT NULL,                 -- service | resource
+  fetched_at TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  PRIMARY KEY (account_key, kind)
+);
 CREATE TABLE IF NOT EXISTS scans (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   at TEXT NOT NULL,
@@ -119,6 +126,25 @@ class Store:
             self.db.execute("INSERT INTO scans(at,findings,new,resolved,monthly_savings_usd) VALUES (?,?,?,?,?)",
                             (utcnow().isoformat(), findings, new, resolved, savings))
             self.db.commit()
+    # -- billed-cost cache (Cost Explorer) ----------------------------------
+    def cost_cache_get(self, account_key: str, kind: str) -> dict | None:
+        row = self.db.execute("SELECT fetched_at, payload FROM cost_cache WHERE account_key=? AND kind=?",
+                              (account_key, kind)).fetchone()
+        return {**json.loads(row["payload"]), "fetched_at": row["fetched_at"]} if row else None
+
+    def cost_cache_all(self, cloud: str, kind: str = "service") -> list[tuple[str, dict]]:
+        """(account, payload) for every cached account of one cloud; never needs a cloud call."""
+        rows = self.db.execute("SELECT account_key, fetched_at, payload FROM cost_cache WHERE kind=? "
+                               "AND account_key LIKE ? ORDER BY account_key", (kind, f"{cloud}:%")).fetchall()
+        return [(r["account_key"].split(":", 1)[1], {**json.loads(r["payload"]), "fetched_at": r["fetched_at"]})
+                for r in rows]
+
+    def cost_cache_put(self, account_key: str, kind: str, fetched_at: str, payload: dict) -> None:
+        with self._write:
+            self.db.execute("INSERT OR REPLACE INTO cost_cache VALUES (?,?,?,?)",
+                            (account_key, kind, fetched_at, json.dumps(payload)))
+            self.db.commit()
+
     # -- queries -------------------------------------------------------------
     def status_of(self, fid: str) -> str | None:
         row = self.db.execute("SELECT status FROM findings WHERE id=?", (fid,)).fetchone()
@@ -157,7 +183,7 @@ class Store:
             (Category.SAVINGS.value, Status.RESOLVED.value),
         ).fetchall()
         open_rows = self.db.execute(
-            "SELECT est_monthly_cost_usd FROM findings WHERE category=? AND status IN (?,?,?)",
+            "SELECT est_monthly_cost_usd, payload FROM findings WHERE category=? AND status IN (?,?,?)",
             (Category.SAVINGS.value, Status.NEW.value, Status.OPEN.value, Status.ACKNOWLEDGED.value),
         ).fetchall()
         caught = self.db.execute(
@@ -165,11 +191,25 @@ class Store:
         ).fetchone()["c"]
         scans = self.db.execute("SELECT COUNT(*) c FROM scans").fetchone()["c"]
         realised = round(sum(r["est_monthly_cost_usd"] for r in rows), 2)
+        billed_n, billed_usd, est_n, est_usd = 0, 0.0, 0, 0.0
+        for r in open_rows:
+            b = json.loads(r["payload"]).get("billed_monthly_usd")
+            if b is not None:
+                billed_n, billed_usd = billed_n + 1, billed_usd + b
+            else:
+                est_n, est_usd = est_n + 1, est_usd + r["est_monthly_cost_usd"]
         return {
             "realised_monthly_savings_usd": realised,
             "realised_annual_savings_usd": round(realised * 12, 2),
             "captured_savings_findings": len(rows),
             "open_monthly_savings_usd": round(sum(r["est_monthly_cost_usd"] for r in open_rows), 2),
+            "open_monthly_savings_by_basis": {
+                "billed": {"findings": billed_n, "monthly_usd": round(billed_usd, 2)},
+                "list-price estimate": {"findings": est_n, "monthly_usd": round(est_usd, 2)},
+                "total_monthly_usd": round(billed_usd + est_usd, 2),
+                "note": "Billed dollars (AWS Cost Explorer, 30 days) are used where a resource has them; "
+                        "every other finding is a list-price estimate. open_monthly_savings_usd above is "
+                        "estimates only."},
             "incidents_detected_total": caught,
             "scans_run": scans,
             "as_of": datetime.now().isoformat(timespec="seconds"),

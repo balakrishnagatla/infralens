@@ -37,6 +37,20 @@ def test_every_aws_call_in_a_full_scan_is_a_read(aws):  # noqa: F811
     assert writes_in(calls) == [], f"infralens made write calls: {writes_in(calls)}"
 
 
+def test_cost_explorer_calls_are_reads_and_recorded(aws, monkeypatch):  # noqa: F811
+    """With Cost Explorer on, the scan's ce:Get* calls are recorded and count as reads."""
+    monkeypatch.setenv("INFRALENS_COST_EXPLORER", "1")
+    seed(aws)
+    calls = record_calls(aws)
+    e, _ = make_engine(aws)
+    e.scan()
+    ce_ops = {op for svc, op in calls if svc == "ce"}
+    assert "GetCostAndUsage" in ce_ops and "GetCostAndUsageWithResources" in ce_ops
+    for op in ("GetCostAndUsage", "GetCostAndUsageWithResources", "GetDimensionValues"):
+        assert is_read_operation(op)
+    assert writes_in(calls) == []
+
+
 def test_recorder_catches_a_write(aws):  # noqa: F811
     calls = record_calls(aws)
     ec2 = aws.client("ec2", region_name=R)

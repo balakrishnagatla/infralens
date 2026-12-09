@@ -170,6 +170,7 @@ Then ask:
 | `list_findings` | Tracked findings with status (new, open, acknowledged, suppressed, resolved) |
 | `acknowledge_finding` · `suppress_finding` | Triage. Changes infralens' own state, **never the cloud** |
 | `savings_report` | Cost savings captured and still available |
+| `cloud_costs` | Billed cost per service from AWS Cost Explorer, with source, as-of time and a stale flag; empty with a clear message unless [Cost Explorer is on](#real-costs-cost-explorer) |
 | `list_providers` | Installed and enabled providers |
 | `exit_report` | Lock-in score and one-time egress estimate |
 | `propose_fix` · `list_fixes` | Ask a person to approve a fix, and follow its status ([approved fixes](#approved-fixes-off-by-default)) |
@@ -232,6 +233,30 @@ A change counts as agent-written when an AI tool opened it, a commit is co-autho
 so, or it carries the `ai-generated` label. A maintainer can accept blocking findings with the
 `agent-guard-approved` label. Locally: `tofu show -json plan.out > plan.json && infralens guard --plan plan.json`.
 Full docs: [infralens-agent-guard](https://github.com/balakrishnagatla/infralens-agent-guard).
+
+## Real costs (Cost Explorer)
+
+By default every dollar figure is a list-price estimate. Turn on Cost Explorer to see what AWS actually billed.
+
+- **Opt-in, off by default.** Set `INFRALENS_COST_EXPLORER=1` (or `costs: {cost_explorer: true}` in the policy).
+  With it off, infralens makes zero Cost Explorer calls.
+- **It costs money.** AWS charges about **$0.01 per Cost Explorer API request**. infralens caches results in its
+  SQLite store and fetches at most once per 24 hours per account. MCP tools (`cloud_costs`, `scan`, ...) never
+  force a refresh; only a person running `infralens costs --refresh` does. A failed fetch is cached for the same
+  24 hours, so a missing permission cannot cause repeated charges.
+- **What it reads:** `UnblendedCost` for the last 30 days, daily, grouped by service (one paginated call, region
+  us-east-1), shown by `infralens costs [--days N] [--refresh] [--json]` and the `cloud_costs` tool.
+- **Findings:** each finding keeps `est_monthly_cost_usd` (list price) and gets `cost_basis` (`list-price
+  estimate`, or `billed`) and `billed_monthly_usd` when a billed figure exists. `find_cost_savings` and
+  `savings_report` say which basis each number uses.
+- **Resource-level note:** billed cost per resource (last 14 days, scaled to 30) only works if you enabled
+  resource-level data in Cost Explorer (Billing > Cost Explorer > Preferences; it covers 14 days and has its own
+  charge). If it is not enabled, infralens records a note and keeps service-level costs and list-price
+  estimates for resources. It never fails a scan.
+- **IAM:** the [aws-readonly-role](https://github.com/balakrishnagatla/infralens-modules/tree/main/modules/aws-readonly-role)
+  module grants only `ce:GetCostAndUsage`, `ce:GetCostAndUsageWithResources` and `ce:GetDimensionValues` when you
+  set `allow_cost_explorer = true`.
+- **Try it without AWS:** `INFRALENS_PROVIDERS=mock infralens costs` shows clearly labelled mock data.
 
 ## Cloud exit report
 

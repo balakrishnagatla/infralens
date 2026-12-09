@@ -42,6 +42,12 @@ class ContextPolicy(BaseModel):
     stale_after_days: int = 180                              # a source older than this is flagged stale
 
 
+class CostsPolicy(BaseModel):
+    """Billed costs from AWS Cost Explorer. Off by default: each API request costs about $0.01."""
+
+    cost_explorer: bool = False
+
+
 class AgentRule(BaseModel):
     """What one agent (or a group, by glob) may do. The first rule whose `match` fits the caller applies.
 
@@ -89,6 +95,7 @@ class Policy(BaseModel):
     provider_options: dict[str, dict[str, Any]] = Field(default_factory=dict)
     agents: list[AgentRule] = Field(default_factory=list)
     context: ContextPolicy = Field(default_factory=ContextPolicy)
+    costs: CostsPolicy = Field(default_factory=CostsPolicy)
     _base_dir: Path | None = PrivateAttr(default=None)
 
     def agent_rule(self, actor: str) -> AgentRule | None:

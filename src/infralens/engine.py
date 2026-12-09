@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+from . import costs
 from .models import Category, Change, Finding, ScanResult, Severity, Status, utcnow
 from .policy import Policy
 from .providers import get_provider
@@ -63,6 +64,45 @@ class Engine:
                 recommendation="Add ownership tags so findings can be routed to a team.", tags=r.tags))
         return out
 
+    # -- billed costs (Cost Explorer, opt-in) --------------------------------
+    def _apply_billed(self, prov: Provider, found: list[Finding]) -> None:
+        """Mark findings with billed 30-day cost where a resource-level figure exists. Uses the 24 h cache,
+        fetches at most once per day, and never fails the scan."""
+        try:
+            if not found or not prov.cost_explorer_enabled():
+                return
+            svcs = costs.services_for([f.resource_type for f in found])
+            for rec in prov.billed_costs(self.store, services=svcs):
+                costs.apply_billed(found, rec.get("resource_monthly_usd", {}))
+        except Exception:  # noqa: BLE001
+            pass
+
+    def cost_report(self, days: int = 30, providers: list[str] | None = None, refresh: bool = False,
+                    fetch: bool = False) -> dict:
+        """Billed cost per service. `fetch=False` (MCP tools) reads only what is cached; `fetch=True` (CLI)
+        also fetches when the cache is older than 24 h; `refresh` forces a fetch."""
+        records: list[dict] = []
+        disabled: list[str] = []
+        not_fetched: list[str] = []
+        for name in providers or self.provider_names:
+            try:
+                prov = self.provider(name)
+                if not prov.cost_explorer_enabled():
+                    disabled.append(name)
+                    continue
+                svcs: list[str] = []
+                if fetch or refresh:
+                    types = [f.get("resource_type", "") for f in self.store.list(category="savings")
+                             if f.get("cloud") == name and f.get("status") != "resolved"]
+                    svcs = costs.services_for(types)
+                got = prov.billed_costs(self.store, refresh=refresh, services=svcs, fetch=fetch or refresh)
+                records += got
+                if not got:
+                    not_fetched.append(name)
+            except Exception:  # noqa: BLE001
+                not_fetched.append(name)
+        return costs.report(records, disabled, not_fetched, days, utcnow())
+
     # -- correlation ---------------------------------------------------------
     def _correlate(self, incidents: list[Finding], changes: list[Change]) -> None:
         window = timedelta(minutes=self.policy.incidents.correlation_minutes)
@@ -108,8 +148,10 @@ class Engine:
             try:
                 prov = self.provider(name)
                 if "savings" in categories:
-                    findings += [f for f in prov.find_cost_savings()
-                                 if f.est_monthly_cost_usd >= self.policy.savings.min_monthly_cost_usd]
+                    found = [f for f in prov.find_cost_savings()
+                             if f.est_monthly_cost_usd >= self.policy.savings.min_monthly_cost_usd]
+                    self._apply_billed(prov, found)
+                    findings += found
                 incs: list[Finding] = []
                 if "incident" in categories:
                     incs = prov.find_incidents()

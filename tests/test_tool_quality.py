@@ -7,7 +7,7 @@ from infralens import mcp_server
 
 TOOLS = ["scan", "find_cost_savings", "find_incidents", "what_changed", "search_logs", "list_findings",
          "acknowledge_finding", "suppress_finding", "savings_report", "list_providers", "exit_report",
-         "propose_fix", "list_fixes", "service_context", "list_services", "who_owns"]
+         "propose_fix", "list_fixes", "service_context", "list_services", "who_owns", "cloud_costs"]
 STATE_TOOLS = {"acknowledge_finding", "suppress_finding", "propose_fix"}
 
 

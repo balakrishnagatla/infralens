@@ -52,6 +52,8 @@ class Finding(BaseModel):
     title: str
     severity: Severity = Severity.MEDIUM
     est_monthly_cost_usd: float = 0.0            # cost savings opportunities: what you get back per month
+    cost_basis: str = "list-price estimate"      # or "billed" when billed_monthly_usd came from Cost Explorer
+    billed_monthly_usd: float | None = None      # 30-day billed cost of this resource, when known
     evidence: dict[str, Any] = Field(default_factory=dict)
     recommendation: str = ""                     # suggested fix; infralens never applies it
     owner: str | None = None

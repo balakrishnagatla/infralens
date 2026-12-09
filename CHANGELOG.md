@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **Real costs from AWS Cost Explorer (opt-in).** New `cloud_costs` MCP tool and `infralens costs [--days N]
+  [--refresh] [--json]` show billed cost per service for the last 30 days, with source, as-of time and a stale
+  flag. Off unless `INFRALENS_COST_EXPLORER=1` or policy `costs.cost_explorer: true`. Results are cached in the
+  store and fetched at most once per 24 hours per account (each Cost Explorer API request costs about $0.01);
+  MCP tools never force a refresh
+  - Findings gain `cost_basis` ("list-price estimate" or "billed") and `billed_monthly_usd` when resource-level
+    billed data exists; existing fields are unchanged. `find_cost_savings` and `savings_report` show which basis
+    each number uses
+  - Resource-level data not enabled in the account is a note, not an error: service-level costs are used
+  - The mock provider ships labelled mock billed costs; the read-only proof gate records and accepts `ce:Get*`
+  - IAM: `allow_cost_explorer` in the aws-readonly-role module
+
 ## 0.9.0 (2026-12-08)
 
 - **Tools agents can use correctly.** Every tool parameter now has a description and limits (`hours` 1-720,
