@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 (2026-12-08)
 
 - **Tools agents can use correctly.** Every tool parameter now has a description and limits (`hours` 1-720,
   `minutes` 1-1440, `min_monthly_usd` >= 0, non-empty ids and reasons), choice sets for `list_findings` and
