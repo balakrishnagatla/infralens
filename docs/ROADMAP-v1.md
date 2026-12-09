@@ -13,11 +13,12 @@ v0.10 to v0.14 are merged to `main` as they land but not published. v1.0 is publ
 everywhere: GitHub release, PyPI, container image, MCP Registry and Glama. External users are invited after v1.0.
 
 ### v0.10 Real costs (Cost Explorer)
-- [ ] `aws-readonly-role` module: optional `allow_cost_explorer` (ce:GetCostAndUsage, ce:GetCostAndUsageWithResources, ce:GetDimensionValues)
-- [ ] Daily billed cost per service and account, cached (Cost Explorer charges per API request, so fetch once a day, never per tool call)
-- [ ] Resource-level billed cost when the account has resource-level data enabled; otherwise service-level, clearly labelled
-- [ ] Findings show "estimated" vs "billed" and the savings report uses billed dollars where available
-- [ ] Tests: moto/stubbed Cost Explorer responses, cache behaviour, e2e MCP call returns billed fields
+- [x] `aws-readonly-role` module: optional `allow_cost_explorer` (ce:GetCostAndUsage, ce:GetCostAndUsageWithResources, ce:GetDimensionValues)
+- [x] Daily billed cost per service and account, cached (Cost Explorer charges per API request, so fetch once a day, never per tool call)
+- [x] Resource-level billed cost when the account has resource-level data enabled; otherwise service-level, clearly labelled
+- [x] Findings show "estimated" vs "billed" and the savings report uses billed dollars where available
+- [x] Tests: moto/stubbed Cost Explorer responses, cache behaviour, e2e MCP call returns billed fields
+- [ ] Real-account test (Cost Explorer and resource-level data on a real AWS account; issue #43)
 
 ### v0.11 Multi-account (AWS Organizations)
 - [ ] `aws-readonly-role` deployable to every account (OpenTofu, StackSets-style example)

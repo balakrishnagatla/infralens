@@ -57,7 +57,9 @@ def render_markdown(r: ScanResult, savings: dict | None = None, ai_summary: str 
         for f in r.savings:
             tag = " 🆕" if f.id in new else ""
             fix = f.recommendation.replace("|", "\\|")
-            lines.append(f"| {ICON[f.severity]}{tag} | `{f.resource_id}` ({f.cloud}/{f.region}) | {f.title} | "
+            billed = (f" (billed ${f.billed_monthly_usd:,.2f} over 30 days)"
+                      if f.billed_monthly_usd is not None else "")
+            lines.append(f"| {ICON[f.severity]}{tag} | `{f.resource_id}` ({f.cloud}/{f.region}) | {f.title}{billed} | "
                          f"{f.est_monthly_cost_usd:,.2f} | {_who(f)} | {fix} |")
         lines.append(f"| | | **Total cost savings available** | **{r.monthly_savings_usd:,.2f}** | | |")
         lines.append("")
@@ -80,6 +82,6 @@ def render_markdown(r: ScanResult, savings: dict | None = None, ai_summary: str 
     if r.errors:
         lines += ["## ⚠️ Scan notes", ""] + [f"- {e}" for e in r.errors] + [""]
     footer = ("_infralens is read-only: it changes nothing unless a person approves a fix. "
-              "Costs are list-price estimates._")
+              "Costs are list-price estimates unless marked billed (AWS Cost Explorer)._")
     lines += ["---", footer]
     return "\n".join(lines)

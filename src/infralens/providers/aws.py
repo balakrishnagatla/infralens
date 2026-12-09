@@ -94,6 +94,35 @@ class AWSProvider(Provider):
                 self._account = "unknown"
         return self._account
 
+    # -- billed costs (opt-in; see costs.py) ----------------------------------
+    def cost_explorer_enabled(self) -> bool:
+        from .. import costs
+
+        return costs.enabled(self.policy)
+
+    def cached_billed_costs(self, store: Any) -> list[dict]:
+        """Billed-cost records already cached for any AWS account. No AWS call, not even STS."""
+        from .. import costs
+
+        accounts = sorted({a for kind in ("service", "resource") for a, _ in store.cost_cache_all("aws", kind)})
+        recs = (costs.load(store, "aws", a, self.now, [], False, False, lambda: None) for a in accounts)
+        return [r for r in recs if r]
+
+    def billed_costs(self, store: Any, refresh: bool = False, services: list[str] | None = None,
+                     fetch: bool = True) -> list[dict]:
+        from .. import costs
+
+        if not self.cost_explorer_enabled():
+            return []
+        try:
+            if not fetch:
+                return self.cached_billed_costs(store)
+            rec = costs.load(store, "aws", self.account, self.now, services or [], refresh, True,
+                             lambda: self.session)
+            return [rec] if rec else []
+        except Exception:  # noqa: BLE001  billed costs must never fail a scan
+            return []
+
     def _f(self, region: str, **kw) -> Finding:
         return Finding(cloud="aws", account=self.account, region=region, **kw)
 

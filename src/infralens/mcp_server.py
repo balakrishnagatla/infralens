@@ -33,7 +33,8 @@ Typical flow: run `scan` first for the full picture; for an incident, call `what
 `search_logs` to dig in. Use positive, action-oriented language ("cost savings available",
 "reliability alert", "ownership gap"). Always quote estimated $/month, name the owner/team, and give the
 suggested fix as a command for a HUMAN to run. infralens never changes infrastructure, so do not claim you fixed
-anything. Costs are list-price estimates.
+anything. Costs are list-price estimates unless a finding says cost_basis "billed"; `cloud_costs` returns real
+billed costs from AWS Cost Explorer when the operator has turned it on, and always say which basis a number uses.
 If the operator has turned on approved fixes, you may call `propose_fix` for a savings finding: it only asks a
 person to approve (in Slack or the CLI). Say that it is waiting for approval; never say it was fixed."""
 
@@ -134,7 +135,14 @@ def find_cost_savings(
     by_team: dict[str, float] = {}
     for f in items:
         by_team[f.team or "unowned"] = round(by_team.get(f.team or "unowned", 0) + f.est_monthly_cost_usd, 2)
+    billed = [f for f in items if f.billed_monthly_usd is not None]
     return mask({"monthly_savings_usd": total, "annual_savings_usd": round(total * 12), "by_team": by_team,
+                 "cost_basis": {
+                     "billed_findings": len(billed), "estimate_findings": len(items) - len(billed),
+                     "billed_monthly_usd": round(sum(f.billed_monthly_usd for f in billed), 2),
+                     "note": "monthly_savings_usd sums est_monthly_cost_usd (list-price estimates). Findings "
+                             "with cost_basis \"billed\" also carry billed_monthly_usd, the resource's "
+                             "30-day billed cost from AWS Cost Explorer."},
                  "findings": [_slim(f) for f in items], "errors": r.errors})
 
 
@@ -245,6 +253,26 @@ def savings_report(ctx: Context | None = None) -> dict:
     arguments. Read-only and answered from infralens's own store, never changes your cloud. Next:
     find_cost_savings."""
     return engine().store.savings()
+
+
+@mcp.tool(title="Billed cloud costs", annotations=LOCAL_RO)
+@audited("cloud_costs")
+def cloud_costs(
+    days: Annotated[int, Field(description="How many of the most recent days to total, 1 to 30.", ge=1, le=30,
+                               examples=[30])] = 30,
+    group_by: Annotated[Literal["service"], Field(
+        description="How to group the billed cost. Only \"service\" is available.")] = "service",
+    ctx: Context | None = None,
+) -> dict:
+    """Shows what the cloud actually billed, per service, from AWS Cost Explorer. Use it to size a finding
+    against the real bill; scan and find_cost_savings give list-price estimates. Returns total, currency,
+    period, source and as_of time, a stale flag, or a message if Cost Explorer is off or not fetched yet.
+    Read-only, answered from a cache refreshed daily by a person, never calls the cloud. Next: find_cost_savings."""
+    rule = _rule_for(safety.caller(ctx)["actor"])
+    only = rule.providers if rule is not None else None
+    report = engine().cost_report(days=days, providers=[p for p in engine().provider_names
+                                                       if only is None or p in only], fetch=False)
+    return mask(report)
 
 
 @mcp.tool(title="List cloud providers", annotations=LOCAL_RO)

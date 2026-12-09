@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from datetime import datetime
+from typing import Any
 
 from ..models import Change, Finding
 from ..policy import Policy
@@ -49,4 +50,18 @@ class Provider(ABC):
 
     def search_logs(self, query: str, minutes: int = 60, source: str | None = None) -> list[dict]:
         """Optional: free-text log search used by the AI to dig into an incident."""
+        return []
+
+    def cost_explorer_enabled(self) -> bool:
+        """Optional: True when this provider can report billed costs (opt-in, see costs.py)."""
+        return False
+
+    def cached_billed_costs(self, store: Any) -> list[dict]:
+        """Optional: billed-cost records already in the store. Never calls a cloud."""
+        return []
+
+    def billed_costs(self, store: Any, refresh: bool = False, services: list[str] | None = None,
+                     fetch: bool = True) -> list[dict]:
+        """Optional: billed-cost records (see costs.py), fetching only when the 24 h cache is stale or
+        `refresh`. Must never raise."""
         return []

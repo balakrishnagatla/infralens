@@ -56,7 +56,7 @@ def test_stdio_every_tool(tmp_path):
                 assert c.server_info.version == __version__
 
                 tools = (await c.list_tools()).tools
-                assert len(tools) == 16
+                assert len(tools) == 17
                 for t in tools:
                     assert len(t.description) >= 120 and t.title and t.annotations is not None
                     assert "ctx" not in t.input_schema.get("properties", {})
@@ -98,6 +98,16 @@ def test_stdio_every_tool(tmp_path):
                 exit_r = await call("exit_report")
                 score = next(v for k, v in exit_r.items() if "score" in k)
                 assert 0 <= score <= 100
+
+                costs = await call("cloud_costs", {"days": 30})
+                assert costs["group_by"] == "service" and costs["services"] and costs["total"] > 0
+                assert costs["currency"] == "USD" and costs["period"]["days"] == 30
+                assert costs["source"] == "AWS Cost Explorer (mock data)"
+                assert costs["as_of"] and costs["stale"] is False and "mock" in costs["message"].lower()
+                week = await call("cloud_costs", {"days": 7})
+                assert 0 < week["total"] < costs["total"]
+                billed = [f for f in (await call("find_cost_savings"))["findings"] if f["cost_basis"] == "billed"]
+                assert billed and all(f["billed_monthly_usd"] > 0 for f in billed)
 
                 refused = await call("propose_fix", {"finding_id": findings[0]["id"]})
                 assert "error" in refused and "off" in refused["error"].lower()
@@ -150,7 +160,7 @@ def test_http_scan(tmp_path):
                 async with httpx.AsyncClient(headers={"Authorization": "Bearer e2e-token"}) as hc:
                     async with Client(streamable_http_client(f"{base}/mcp", http_client=hc)) as c:
                         assert c.server_info.name == "infralens"
-                        assert len((await c.list_tools()).tools) == 16
+                        assert len((await c.list_tools()).tools) == 17
                         data = _data(await c.call_tool("scan", {}))
                         assert data["summary"]["discoveries"] > 0
 

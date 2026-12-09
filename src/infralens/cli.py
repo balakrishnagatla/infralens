@@ -20,6 +20,35 @@ def _engine(args) -> Engine:
     return Engine(policy)
 
 
+def _costs(args, eng: Engine) -> int:
+    from . import costs
+
+    before = costs.REQUESTS
+    r = eng.cost_report(days=max(1, min(args.days, 30)), refresh=args.refresh, fetch=True)
+    made = costs.REQUESTS - before
+    if args.json:
+        print(json.dumps({**r, "api_requests_made": made}, indent=2))
+        return 0
+    if r["total"] is None:
+        print(r["message"] or "No billed costs available.")
+        return 0
+    p = r["period"]
+    print(f"Billed cost per service, {p['start']} to {p['end']} ({p['days']} days), source: {r['source']}")
+    for s in r["services"]:
+        print(f"  {s['service']:<45} {r['currency']} {s['usd']:>10,.2f}  {s['share_percent']:>5.1f}%")
+    print(f"  {'Total':<45} {r['currency']} {r['total']:>10,.2f}")
+    if made:
+        print(f"as of {r['as_of']}: fetched from Cost Explorer now ({made} API request(s), about "
+              f"${made * costs.COST_PER_REQUEST_USD:.2f})")
+    else:
+        print(f"as of {r['as_of']}: served from cache, no Cost Explorer API request made")
+    for n in r["notes"]:
+        print(f"note: {n}")
+    if r["message"]:
+        print(r["message"])
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser("infralens", description="Discover cloud cost savings and catch "
                                                           "reliability issues early, "
@@ -47,6 +76,12 @@ def main(argv: list[str] | None = None) -> int:
     v.add_argument("--host", default=os.environ.get("INFRALENS_HOST", "127.0.0.1"),
                    help="bind address (default 127.0.0.1; containers pass 0.0.0.0)")
     v.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8080)))
+
+    c = sub.add_parser("costs", help="billed cost per service from AWS Cost Explorer (opt-in, cached 24 h)")
+    c.add_argument("--days", type=int, default=30, help="last N days to total, 1-30 (default 30)")
+    c.add_argument("--refresh", action="store_true",
+                   help="fetch from Cost Explorer now even if cached (each API request costs about $0.01)")
+    c.add_argument("--json", action="store_true")
 
     sub.add_parser("savings", help="show cost savings captured and still available")
     f = sub.add_parser("findings", help="list tracked findings")
@@ -154,6 +189,8 @@ def main(argv: list[str] | None = None) -> int:
         if not args.out:
             print(md)
         return 0
+    if args.cmd == "costs":
+        return _costs(args, eng)
     if args.cmd == "savings":
         print(json.dumps(eng.store.savings(), indent=2))
         return 0
