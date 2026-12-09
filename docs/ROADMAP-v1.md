@@ -30,12 +30,12 @@ everywhere: GitHub release, PyPI, container image, MCP Registry and Glama. Exter
   so a throwaway Organization is not practical); moto covers the logic in CI
 
 ### v0.12 Top AWS cost drivers
-- [ ] Idle NAT gateways (bytes processed), idle ALB/NLB (requests, healthy targets)
-- [ ] gp2 volumes that would be cheaper as gp3
-- [ ] CloudWatch log groups with no retention, by stored bytes
-- [ ] S3 buckets without lifecycle rules and incomplete multipart uploads
-- [ ] Approved fix: gp2 to gp3 (non-destructive) through the remediation role
-- [ ] Tests: each check with seeded resources; read-only proof gate still passes
+- [x] Idle NAT gateways (bytes processed), idle ALB/NLB (requests, healthy targets)
+- [x] gp2 volumes that would be cheaper as gp3
+- [x] CloudWatch log groups with no retention, by stored bytes
+- [x] S3 buckets without lifecycle rules and incomplete multipart uploads
+- [x] Approved fix: gp2 to gp3 (non-destructive) through the remediation role
+- [x] Tests: each check with seeded resources; read-only proof gate still passes
 
 ### v0.13 Proof file (`infralens prove`)
 - [ ] One file (JSON + readable HTML) a team can give its security reviewer:

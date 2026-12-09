@@ -3,7 +3,7 @@
 Thanks for helping! The easiest high-impact contributions:
 
 - **A new provider** (GCP, Kubernetes, OCI, DigitalOcean, ...): subclass `infralens.providers.base.Provider`.
-- **A new check** for an existing provider (e.g. idle NAT gateways, unused load balancers, oversized log retention).
+- **A new check** for an existing provider (e.g. unused Elastic Load Balancer listeners, idle EKS clusters, oversized DynamoDB capacity).
 - **Real-world validation** of the Azure (beta) provider on your subscription.
 
 ## Rules every provider follows

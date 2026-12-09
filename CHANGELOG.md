@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- **Top AWS cost drivers (v0.12).** Six new cost savings checks in `find_cost_savings` and `scan`, with list-price
+  estimates and evidence: `idle_nat_gateway` (about no bytes over the lookback), `idle_load_balancer` (ALB with about
+  no requests, NLB with about no new flows, or no healthy targets in any target group), `gp2_to_gp3`,
+  `log_group_no_retention` (biggest stored bytes first), `s3_no_lifecycle` and `s3_incomplete_multipart` (uploads older
+  than 7 days)
+  - S3 is scanned once per account (buckets are checked in their own region); an unreadable bucket is skipped and
+    reported. Multi-account scans and agent account rules apply to the new checks like any other
+  - A check that fails (AccessDenied, throttling) is recorded in the scan's errors and the other checks still run.
+    In multi-account scans a failure inside an account is reported as `<account>: <check> (<region>): <reason>`, and
+    that account's stored findings are not marked resolved for that run
+  - **Approved fix: gp2 to gp3** through the existing propose, approve, execute flow and audit log: `ModifyVolume`
+    (online, non-destructive). Re-checks the volume is still gp2, refuses `infralens-protect=true`, keeps the IOPS a
+    large gp2 volume earned, and only runs in the account of the remediation role
+  - Read-only proof gate: every new scan call is a Describe/Get/List; `ModifyVolume` appears only in the fix path
+    (a test enforces it)
+  - IAM: `aws-readonly-role` gains the NAT, load balancer, S3 lifecycle, multipart and bucket-list reads;
+    `aws-remediation-role` gains `allow_modify_volume`
+
 - **Multiple AWS accounts (AWS Organizations).** `INFRALENS_AWS_ACCOUNTS=organization` (or a comma list of
   12-digit ids) scans every account by assuming a read-only role in each one (`INFRALENS_AWS_ROLE_NAME`, default
   `infralens-readonly`; optional `INFRALENS_AWS_EXTERNAL_ID`), `INFRALENS_AWS_MAX_PARALLEL` accounts at a time

@@ -25,6 +25,11 @@ AWS = {
     "nat_gateway_hour": 0.045,
     "eks_cluster_hour": 0.10,
     "lb_hour": 0.0225,
+    "log_gb_month": 0.03,            # CloudWatch Logs standard storage (archived data)
+    "s3_gb_month": 0.023,            # S3 Standard, first 50 TB
+    # gp3 includes 3,000 IOPS; gp2 earns 3 IOPS per GiB (100 to 16,000). Above the included IOPS gp3 is billed.
+    "gp3_free_iops": 3000,
+    "gp3_iops_month": 0.005,
 }
 
 AZURE = {
@@ -44,3 +49,37 @@ def aws_rds_monthly(instance_class: str, storage_gb: int = 0) -> float:
 
 def aws_ebs_monthly(size_gb: int, volume_type: str = "gp3") -> float:
     return round(size_gb * AWS["ebs_gb_month"].get(volume_type, 0.08), 2)
+
+
+def aws_nat_gateway_monthly() -> float:
+    """Hourly charge only; data processing ($0.045/GB) is zero for an idle gateway."""
+    return round(AWS["nat_gateway_hour"] * HOURS_PER_MONTH, 2)
+
+
+def aws_lb_monthly() -> float:
+    """Hourly charge of an ALB or NLB; the usage (LCU) part is near zero for an idle one."""
+    return round(AWS["lb_hour"] * HOURS_PER_MONTH, 2)
+
+
+def gp2_baseline_iops(size_gb: int) -> int:
+    """gp2 earns 3 IOPS per GiB, at least 100 and at most 16,000."""
+    return min(max(3 * int(size_gb), 100), 16000)
+
+
+def gp3_extra_iops(size_gb: int) -> int:
+    """IOPS to provision on gp3 so the volume keeps the baseline it had as gp2 (0 up to 1,000 GiB)."""
+    return max(gp2_baseline_iops(size_gb) - AWS["gp3_free_iops"], 0)
+
+
+def aws_gp2_to_gp3_savings(size_gb: int) -> float:
+    """Monthly saving of moving a gp2 volume to gp3 with the IOPS it had, never below zero."""
+    per_gb = AWS["ebs_gb_month"]["gp2"] - AWS["ebs_gb_month"]["gp3"]
+    return round(max(size_gb * per_gb - gp3_extra_iops(size_gb) * AWS["gp3_iops_month"], 0.0), 2)
+
+
+def aws_log_storage_monthly(stored_bytes: int) -> float:
+    return round(stored_bytes / 1024**3 * AWS["log_gb_month"], 2)
+
+
+def aws_s3_storage_monthly(stored_bytes: float) -> float:
+    return round(stored_bytes / 1024**3 * AWS["s3_gb_month"], 2)
