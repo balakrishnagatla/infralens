@@ -183,6 +183,13 @@ def _protected(tags: list[dict] | None) -> bool:
 def aws_executor(session=None) -> Callable[[dict[str, Any]], dict[str, Any]]:
     def run(fix: dict[str, Any]) -> dict[str, Any]:
         sess = session or fix_session()
+        # Fixes run with the remediation role of ONE account. A finding from another account (multi-account
+        # scans) must never be applied here, where the same resource id could mean something else.
+        acct = sess.client("sts", region_name=fix["region"]).get_caller_identity()["Account"]
+        if fix.get("account") and fix["account"] != acct:
+            raise FixError(f"This fix is for account {fix['account']} but the remediation role is in account "
+                           f"{acct}. Fixes only run in the account the remediation role belongs to; use the "
+                           "recommended command in the right account instead.")
         ec2 = sess.client("ec2", region_name=fix["region"])
         rid, action = fix["resource_id"], fix["action"]
         if action == "release_ip":

@@ -7,10 +7,15 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
 from ..models import Category, Change, Finding, Severity, utcnow
+from . import aws_accounts
 from .base import Provider
 from .pricing import AWS, HOURS_PER_MONTH, aws_ebs_monthly, aws_ec2_monthly, aws_rds_monthly
 
@@ -65,10 +70,26 @@ def _actor(event: dict, detail: dict) -> str:
     return event.get("Username", "unknown")
 
 
+def client_config():
+    """Every boto3 client retries throttling with adaptive back-off (up to 10 attempts)."""
+    from botocore.config import Config
+
+    return Config(retries={"mode": "adaptive", "max_attempts": 10})
+
+
+@dataclass
+class _Target:
+    id: str
+    name: str
+    current: bool = False   # the calling account: scanned with the current credentials, no role assumed
+
+
 class AWSProvider(Provider):
     name = "aws"
 
-    def __init__(self, policy, session: Any = None, now: datetime | None = None):
+    def __init__(self, policy, session: Any = None, now: datetime | None = None,
+                 session_hook: Callable[[Any], None] | None = None,
+                 _target: tuple[str, str] | None = None):
         super().__init__(policy)
         import boto3  # lazy: only needed when the AWS plugin is enabled
 
@@ -77,22 +98,132 @@ class AWSProvider(Provider):
         self.endpoint = self.options.get("endpoint_url") or os.environ.get("AWS_ENDPOINT_URL")
         self.now = now or utcnow()
         self._account: str | None = None
+        self.account_name: str | None = None
+        self._partition: str | None = None
+        # Multi-account (see aws_accounts.py). A per-account child scans exactly one account, as before.
+        self.multi = None if _target else aws_accounts.load_config(self.options)
+        self._session_hook = session_hook
+        self._children: dict[str, tuple[AWSProvider, datetime | None]] = {}
+        self._lock = threading.Lock()
+        self._errors: list[str] = []
+        self._failed_accounts: set[str] = set()
+        if _target:
+            self._account, self.account_name = _target
 
     # -- helpers -------------------------------------------------------------
     def _client(self, service: str, region: str):
-        kw = {"region_name": region}
+        kw: dict[str, Any] = {"region_name": region, "config": client_config()}
         if self.endpoint:
             kw["endpoint_url"] = self.endpoint
         return self.session.client(service, **kw)
 
+    def _identity(self) -> dict:
+        try:
+            return self._client("sts", self.regions[0]).get_caller_identity()
+        except Exception:  # noqa: BLE001
+            return {}
+
     @property
     def account(self) -> str:
         if self._account is None:
-            try:
-                self._account = self._client("sts", self.regions[0]).get_caller_identity()["Account"]
-            except Exception:  # noqa: BLE001
-                self._account = "unknown"
+            ident = self._identity()
+            self._account = ident.get("Account", "unknown")
+            parts = str(ident.get("Arn", "")).split(":")
+            self._partition = parts[1] if len(parts) > 1 and parts[1] else None
         return self._account
+
+    # -- multi-account -------------------------------------------------------
+    def drain_errors(self) -> tuple[list[str], set[str]]:
+        with self._lock:
+            errs, failed = self._errors, self._failed_accounts
+            self._errors, self._failed_accounts = [], set()
+        return list(dict.fromkeys(errs)), failed
+
+    def _note_failure(self, label: str, account: str | None, exc: Exception) -> None:
+        with self._lock:
+            self._errors.append(f"{label}: {aws_accounts.error_reason(exc)}")
+            if account:
+                self._failed_accounts.add(account)
+
+    @staticmethod
+    def _label(t: _Target) -> str:
+        return t.id if t.name == t.id else f"{t.id} ({t.name})"
+
+    def _targets(self) -> list[_Target]:
+        """The accounts to scan: the caller (when include_current) plus the organization or listed accounts."""
+        cfg = self.multi
+        names: dict[str, str] = {}
+        ids: list[str] = list(cfg.account_ids)
+        try:
+            org = self.session.client("organizations", region_name="us-east-1", config=client_config(),
+                                      **({"endpoint_url": self.endpoint} if self.endpoint else {}))
+            listed = aws_accounts.list_organization_accounts(org)
+            names = {a["id"]: a["name"] for a in listed}
+            if cfg.organization:
+                ids = [a["id"] for a in listed]
+        except Exception as exc:  # noqa: BLE001
+            if cfg.organization:  # listed accounts are only named by Organizations: a failure there is not fatal
+                self._note_failure("organizations", None, exc)
+        current = self.account
+        targets: list[_Target] = []
+        if cfg.include_current:
+            targets.append(_Target(current, names.get(current, current), current=True))
+        targets += [_Target(i, names.get(i, i)) for i in ids if i != current or not cfg.include_current]
+        return targets
+
+    def _assume(self, account_id: str) -> tuple[Any, datetime | None]:
+        import boto3
+
+        cfg = self.multi
+        _ = self.account
+        arn = f"arn:{self._partition or 'aws'}:iam::{account_id}:role/{cfg.role_name}"
+        kw: dict[str, Any] = {"RoleArn": arn, "RoleSessionName": aws_accounts.SESSION_NAME,
+                              "DurationSeconds": aws_accounts.SESSION_SECONDS}
+        if cfg.external_id:
+            kw["ExternalId"] = cfg.external_id
+        creds = self._client("sts", self.regions[0]).assume_role(**kw)["Credentials"]
+        sess = boto3.session.Session(
+            aws_access_key_id=creds["AccessKeyId"], aws_secret_access_key=creds["SecretAccessKey"],
+            aws_session_token=creds["SessionToken"], region_name=self.regions[0])
+        if self._session_hook:
+            self._session_hook(sess)
+        return sess, creds.get("Expiration")
+
+    def _child(self, t: _Target) -> AWSProvider:
+        """A single-account provider for `t`; assumed-role sessions are reused until 5 minutes before expiry."""
+        with self._lock:
+            hit = self._children.get(t.id)
+        if hit:
+            child, exp = hit
+            if exp is None or exp - self.now > timedelta(minutes=5):
+                child.now = self.now
+                return child
+        if t.current:
+            sess, exp = self.session, None
+        else:
+            sess, exp = self._assume(t.id)
+        child = AWSProvider(self.policy, session=sess, now=self.now, _target=(t.id, t.name))
+        with self._lock:
+            self._children[t.id] = (child, exp)
+        return child
+
+    def _fan_out(self, method: str, *args) -> list:
+        """Run `method` for every target account, `max_parallel` at a time. One account failing (role missing,
+        AccessDenied, throttling that survives retries...) is recorded and never stops the others."""
+        targets = self._targets()
+
+        def run(t: _Target) -> list:
+            try:
+                return getattr(self._child(t), method)(*args)
+            except Exception as exc:  # noqa: BLE001
+                self._note_failure(self._label(t), t.id, exc)
+                return []
+
+        if not targets:
+            return []
+        with ThreadPoolExecutor(max_workers=self.multi.max_parallel, thread_name_prefix="infralens-acct") as ex:
+            results = list(ex.map(run, targets))
+        return [x for r in results for x in r]
 
     # -- billed costs (opt-in; see costs.py) ----------------------------------
     def cost_explorer_enabled(self) -> bool:
@@ -105,7 +236,10 @@ class AWSProvider(Provider):
         from .. import costs
 
         accounts = sorted({a for kind in ("service", "resource") for a, _ in store.cost_cache_all("aws", kind)})
-        recs = (costs.load(store, "aws", a, self.now, [], False, False, lambda: None) for a in accounts)
+        recs = [costs.load(store, "aws", a, self.now, [], False, False, lambda: None) for a in accounts]
+        by_account = sorted({a for a, _ in store.cost_cache_all("aws", costs.KIND_BY_ACCOUNT)})
+        for a in by_account:
+            recs += costs.load_by_account(store, "aws", a, self.now, False, False, lambda: None, dict)
         return [r for r in recs if r]
 
     def billed_costs(self, store: Any, refresh: bool = False, services: list[str] | None = None,
@@ -117,6 +251,10 @@ class AWSProvider(Provider):
         try:
             if not fetch:
                 return self.cached_billed_costs(store)
+            if self.multi:  # one fetch from the calling (management) account, grouped by SERVICE and account
+                return costs.load_by_account(store, "aws", self.account, self.now, refresh, True,
+                                             lambda: self.session,
+                                             lambda: {t.id: t.name for t in self._targets()})
             rec = costs.load(store, "aws", self.account, self.now, services or [], refresh, True,
                              lambda: self.session)
             return [rec] if rec else []
@@ -124,7 +262,7 @@ class AWSProvider(Provider):
             return []
 
     def _f(self, region: str, **kw) -> Finding:
-        return Finding(cloud="aws", account=self.account, region=region, **kw)
+        return Finding(cloud="aws", account=self.account, account_name=self.account_name, region=region, **kw)
 
     def _avg_metric(self, cw, namespace: str, metric: str, dims: list[dict], days: int,
                     stat: str = "Average") -> tuple[float | None, float | None]:
@@ -142,6 +280,8 @@ class AWSProvider(Provider):
 
     # -- savings ---------------------------------------------------------------
     def find_cost_savings(self) -> list[Finding]:
+        if self.multi:
+            return self._fan_out("find_cost_savings")
         out: list[Finding] = []
         for region in self.regions:
             out += self._unattached_volumes(region)
@@ -290,6 +430,8 @@ class AWSProvider(Provider):
 
     # -- ownership -------------------------------------------------------------
     def list_resources(self) -> list[Finding]:
+        if self.multi:
+            return self._fan_out("list_resources")
         out = []
         for region in self.regions:
             ec2 = self._client("ec2", region)
@@ -310,6 +452,8 @@ class AWSProvider(Provider):
 
     # -- incidents -----------------------------------------------------------
     def find_incidents(self) -> list[Finding]:
+        if self.multi:
+            return self._fan_out("find_incidents")
         out: list[Finding] = []
         for region in self.regions:
             out += self._alarms(region)
@@ -392,8 +536,13 @@ class AWSProvider(Provider):
                 tags={"service": g.rstrip("/").split("/")[-1]}))
         return out
 
+    def _search_logs_for_account(self, query: str, minutes: int, source: str | None) -> list[dict]:
+        return [{**r, "account": self.account} for r in self.search_logs(query, minutes, source)]
+
     # -- changes -------------------------------------------------------------
     def recent_changes(self, since: datetime) -> list[Change]:
+        if self.multi:
+            return sorted(self._fan_out("recent_changes", since), key=lambda c: c.at, reverse=True)
         out: list[Change] = []
         noise_sources = NOISE_EVENT_SOURCES | set(self.options.get("ignore_change_sources") or [])
         for region in self.regions:
@@ -410,8 +559,8 @@ class AWSProvider(Provider):
                             continue
                         names = [r.get("ResourceName", "") for r in e.get("Resources", [])[:3]]
                         names = [n for n in names if n] or _request_names(detail)
-                        out.append(Change(cloud="aws", account=self.account, region=region,
-                                          at=e["EventTime"], actor=_actor(e, detail),
+                        out.append(Change(cloud="aws", account=self.account, account_name=self.account_name,
+                                          region=region, at=e["EventTime"], actor=_actor(e, detail),
                                           action=e.get("EventName", ""), resource=", ".join(names),
                                           source="cloudtrail"))
             except Exception:  # noqa: BLE001
@@ -420,6 +569,8 @@ class AWSProvider(Provider):
 
     # -- inventory for the cloud exit report -----------------------------------
     def inventory(self) -> tuple[list[dict], list[str]]:
+        if self.multi:
+            return self._multi_inventory()
         items: list[dict] = []
         notes: list[str] = []
 
@@ -523,7 +674,21 @@ class AWSProvider(Provider):
         safe("s3", s3)
         return items, notes
 
+    def _multi_inventory(self) -> tuple[list[dict], list[str]]:
+        results = self._fan_out("_inventory_for_account")
+        errs, _ = self.drain_errors()
+        items = [r for r in results if isinstance(r, dict)]
+        return items, errs + [r for r in results if isinstance(r, str)]
+
+    def _inventory_for_account(self) -> list:
+        items, notes = self.inventory()
+        label = self.account if not self.account_name or self.account_name == self.account \
+            else f"{self.account} ({self.account_name})"
+        return [{**i, "account": self.account} for i in items] + [f"{label}: {n}" for n in notes]
+
     def search_logs(self, query: str, minutes: int = 60, source: str | None = None) -> list[dict]:
+        if self.multi:
+            return self._fan_out("_search_logs_for_account", query, minutes, source)[:100]
         out = []
         now_ms = int(self.now.timestamp() * 1000)
         for region in self.regions:

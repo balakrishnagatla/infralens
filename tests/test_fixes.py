@@ -137,6 +137,17 @@ def test_rechecks_before_acting(aws, store):
     assert len(aws.describe_addresses()["Addresses"]) == 1
 
 
+def test_fix_for_another_account_is_never_applied_here(aws, store):
+    """Multi-account scans find things in other accounts; the remediation role only acts in its own account."""
+    alloc = aws.allocate_address(Domain="vpc")["AllocationId"]
+    f = finding("unassociated_ip", alloc)
+    f["account"] = "999999999999"
+    fix = store.propose(f, "a")
+    out = store.decide(fix["id"], True, "bob", "cli", executor=run_fix(aws))
+    assert out["status"] == "failed" and "999999999999" in out["result"]["error"]
+    assert len(aws.describe_addresses()["Addresses"]) == 1
+
+
 # --- Slack ------------------------------------------------------------------------------------------
 def _sign(body: bytes, secret="s3cret", ts=None):
     ts = str(int(ts or time.time()))

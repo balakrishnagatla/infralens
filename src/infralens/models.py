@@ -43,7 +43,8 @@ class Finding(BaseModel):
     """A discovery: one cloud-neutral observation. Every provider emits exactly this shape."""
 
     cloud: str                                   # aws | azure | gcp | mock | ...
-    account: str = "default"                     # account / subscription / project
+    account: str = "default"                     # account / subscription / project (id)
+    account_name: str | None = None              # friendly name when known (AWS Organizations), else None
     region: str = "global"
     category: Category
     check: str                                   # e.g. "unattached_volume", "log_error_spike"
@@ -75,6 +76,7 @@ class Change(BaseModel):
 
     cloud: str
     account: str = "default"
+    account_name: str | None = None
     region: str = "global"
     at: datetime
     actor: str

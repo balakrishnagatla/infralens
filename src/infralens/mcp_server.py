@@ -110,8 +110,9 @@ def scan(providers: Providers = None, ctx: Context | None = None) -> dict:
                     "resolved_since_last_scan": len(r.resolved_ids)},
         "incidents": [_slim(f) for f in r.incidents],
         "savings": [_slim(f) for f in r.savings],
-        "ownership": [{"resource_id": f.resource_id, "cloud": f.cloud, "missing": f.evidence.get("missing")}
-                    for f in r.ownership],
+        "ownership": [{"resource_id": f.resource_id, "cloud": f.cloud, "account": f.account,
+                       "account_name": f.account_name, "env": f.env, "missing": f.evidence.get("missing")}
+                      for f in r.ownership],
         "errors": r.errors,
     })
 
@@ -260,18 +261,21 @@ def savings_report(ctx: Context | None = None) -> dict:
 def cloud_costs(
     days: Annotated[int, Field(description="How many of the most recent days to total, 1 to 30.", ge=1, le=30,
                                examples=[30])] = 30,
-    group_by: Annotated[Literal["service"], Field(
-        description="How to group the billed cost. Only \"service\" is available.")] = "service",
+    group_by: Annotated[Literal["service", "account"], Field(
+        description="How to group the billed cost: \"service\" (default), or \"account\" to add the billed "
+                    "total per AWS account (multi-account setups; a single account gives one entry).")] = "service",
     ctx: Context | None = None,
 ) -> dict:
-    """Shows what the cloud actually billed, per service, from AWS Cost Explorer. Use it to size a finding
-    against the real bill; scan and find_cost_savings give list-price estimates. Returns total, currency,
+    """Shows what the cloud actually billed, per service or per account, from AWS Cost Explorer. Use it to size a
+    finding against the real bill; scan and find_cost_savings give list-price estimates. Returns total, currency,
     period, source and as_of time, a stale flag, or a message if Cost Explorer is off or not fetched yet.
     Read-only, answered from a cache refreshed daily by a person, never calls the cloud. Next: find_cost_savings."""
     rule = _rule_for(safety.caller(ctx)["actor"])
     only = rule.providers if rule is not None else None
     report = engine().cost_report(days=days, providers=[p for p in engine().provider_names
-                                                       if only is None or p in only], fetch=False)
+                                                       if only is None or p in only], fetch=False,
+                                  group_by=group_by,
+                                  account_ok=rule.allows_account if rule is not None else None)
     return mask(report)
 
 

@@ -160,7 +160,7 @@ agent_rules: Callable[[str], Any] = _no_rule
 finding_lookup: Callable[[str], dict | None] = _no_finding
 
 
-FINDING_LISTS = ("findings", "incidents", "savings")
+FINDING_LISTS = ("findings", "incidents", "savings", "ownership")
 
 
 def _apply_rule(rule: Any, result: Any) -> Any:
@@ -169,6 +169,15 @@ def _apply_rule(rule: Any, result: Any) -> Any:
     if rule is None or not isinstance(result, dict):
         return result
     out, hidden = dict(result), 0
+    if rule.accounts is not None or rule.deny_accounts:  # events and log lines carry the account they came from
+        for key in ("changes", "lines"):
+            items = out.get(key)
+            if isinstance(items, list):
+                kept = [c for c in items if not isinstance(c, dict) or rule.allows_account(c.get("account"))]
+                hidden += len(items) - len(kept)
+                out[key] = kept
+                if "count" in out:
+                    out["count"] = len(kept)
     for key in FINDING_LISTS:
         items = out.get(key)
         if isinstance(items, list):
@@ -180,13 +189,27 @@ def _apply_rule(rule: Any, result: Any) -> Any:
     out["hidden_by_agent_policy"] = hidden
     if "count" in out and isinstance(out.get("findings"), list):
         out["count"] = len(out["findings"])
+    if "monthly_savings_usd" in out and isinstance(out.get("findings"), list):  # find_cost_savings totals
+        monthly = round(sum(float(f.get("est_monthly_cost_usd") or 0) for f in out["findings"]
+                            if isinstance(f, dict)), 2)
+        out.update(monthly_savings_usd=monthly, annual_savings_usd=round(monthly * 12))
+        by_team: dict[str, float] = {}
+        for f in out["findings"]:
+            if isinstance(f, dict):
+                t = f.get("team") or "unowned"
+                by_team[t] = round(by_team.get(t, 0) + float(f.get("est_monthly_cost_usd") or 0), 2)
+        if "by_team" in out:
+            out["by_team"] = by_team
     if isinstance(out.get("summary"), dict):
         sm = dict(out["summary"])
         inc, sav = out.get("incidents") or [], out.get("savings") or []
         monthly = round(sum(float(f.get("est_monthly_cost_usd") or 0) for f in sav), 2)
         sm.update(reliability_alerts=len(inc), savings_opportunities=len(sav), monthly_savings_usd=monthly,
                   annual_savings_usd=round(monthly * 12),
-                  discoveries=len(inc) + len(sav) + int(sm.get("ownership_gaps") or 0))
+                  discoveries=len(inc) + len(sav) + (len(out["ownership"]) if isinstance(out.get("ownership"), list)
+                                                     else int(sm.get("ownership_gaps") or 0)))
+        if isinstance(out.get("ownership"), list):
+            sm["ownership_gaps"] = len(out["ownership"])
         out["summary"] = sm
     return out
 

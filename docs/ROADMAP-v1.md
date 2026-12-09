@@ -21,11 +21,13 @@ everywhere: GitHub release, PyPI, container image, MCP Registry and Glama. Exter
 - [ ] Real-account test (Cost Explorer and resource-level data on a real AWS account; issue #43)
 
 ### v0.11 Multi-account (AWS Organizations)
-- [ ] `aws-readonly-role` deployable to every account (OpenTofu, StackSets-style example)
-- [ ] Discover accounts via Organizations, assume the read-only role per account, scan in parallel with rate limits
-- [ ] Every finding carries account id and name; per-agent policies can allow or deny accounts
-- [ ] A failed account is reported, never fails the whole scan
-- [ ] Tests: 10 simulated accounts in CI, one denied role, throttling retries
+- [x] `aws-readonly-role` deployable to every account (OpenTofu, StackSets-style example)
+- [x] Discover accounts via Organizations, assume the read-only role per account, scan in parallel with rate limits
+- [x] Every finding carries account id and name; per-agent policies can allow or deny accounts
+- [x] A failed account is reported, never fails the whole scan
+- [x] Tests: 10 simulated accounts in CI, one denied role, throttling retries
+- [ ] Real Organization test: deferred to the v1.0 own-account test (member accounts can't be removed quickly,
+  so a throwaway Organization is not practical); moto covers the logic in CI
 
 ### v0.12 Top AWS cost drivers
 - [ ] Idle NAT gateways (bytes processed), idle ALB/NLB (requests, healthy targets)

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field, PrivateAttr
+from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
 
 class SavingsPolicy(BaseModel):
@@ -62,6 +62,16 @@ class AgentRule(BaseModel):
     providers: list[str] | None = None          # only these clouds
     envs: list[str] | None = None               # only findings in these environments
     deny_envs: list[str] = Field(default_factory=list)  # e.g. ["prod"]: never see or act on these
+    accounts: list[str] | None = None           # only findings in these account ids (AWS accounts, projects)
+    deny_accounts: list[str] = Field(default_factory=list)  # never see or act on findings in these accounts
+
+    @field_validator("accounts", "deny_accounts", mode="before")
+    @classmethod
+    def _account_ids_as_text(cls, v: Any) -> Any:
+        """YAML reads an unquoted 12-digit id as a number (and drops a leading zero): restore it."""
+        if isinstance(v, list):
+            return [str(x).zfill(12) if isinstance(x, int) and not isinstance(x, bool) else x for x in v]
+        return v
 
     def matches(self, actor: str) -> bool:
         return fnmatchcase(actor, self.match)
@@ -71,7 +81,16 @@ class AgentRule(BaseModel):
             return False
         return self.allow_tools is None or tool in self.allow_tools
 
+    def allows_account(self, account: Any) -> bool:
+        """Account ids compare as text. With an allow-list, an item that names no account is hidden."""
+        acct = str(account) if account not in (None, "") else ""
+        if acct and acct in {str(a) for a in self.deny_accounts}:
+            return False
+        return self.accounts is None or acct in {str(a) for a in self.accounts}
+
     def allows_finding(self, f: dict[str, Any]) -> bool:
+        if not self.allows_account(f.get("account")):
+            return False
         env = (f.get("env") or "").lower()
         if env and env in {e.lower() for e in self.deny_envs}:
             return False

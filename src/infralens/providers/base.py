@@ -48,6 +48,12 @@ class Provider(ABC):
         (items, notes), where notes say what couldn't be read (e.g. a missing permission)."""
         return [], []
 
+    def drain_errors(self) -> tuple[list[str], set[str]]:
+        """Optional: problems that did not stop the scan (e.g. one AWS account whose role could not be assumed),
+        as ("<account>: <reason>" lines, ids of accounts that could not be read), cleared once returned. The
+        engine adds the lines to the scan's errors and does not mark a failed account's findings resolved."""
+        return [], set()
+
     def search_logs(self, query: str, minutes: int = 60, source: str | None = None) -> list[dict]:
         """Optional: free-text log search used by the AI to dig into an incident."""
         return []

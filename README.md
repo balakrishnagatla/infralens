@@ -170,7 +170,7 @@ Then ask:
 | `list_findings` | Tracked findings with status (new, open, acknowledged, suppressed, resolved) |
 | `acknowledge_finding` · `suppress_finding` | Triage. Changes infralens' own state, **never the cloud** |
 | `savings_report` | Cost savings captured and still available |
-| `cloud_costs` | Billed cost per service from AWS Cost Explorer, with source, as-of time and a stale flag; empty with a clear message unless [Cost Explorer is on](#real-costs-cost-explorer) |
+| `cloud_costs` | Billed cost per service (or per account with `group_by="account"`) from AWS Cost Explorer, with source, as-of time and a stale flag; empty with a clear message unless [Cost Explorer is on](#real-costs-cost-explorer) |
 | `list_providers` | Installed and enabled providers |
 | `exit_report` | Lock-in score and one-time egress estimate |
 | `propose_fix` · `list_fixes` | Ask a person to approve a fix, and follow its status ([approved fixes](#approved-fixes-off-by-default)) |
@@ -258,6 +258,59 @@ By default every dollar figure is a list-price estimate. Turn on Cost Explorer t
   set `allow_cost_explorer = true`.
 - **Try it without AWS:** `INFRALENS_PROVIDERS=mock infralens costs` shows clearly labelled mock data.
 
+## Multiple AWS accounts
+
+One scan can cover every account in an AWS Organization. infralens assumes a read-only role in each account,
+scans them in parallel, and tags every finding with the account id and name.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `INFRALENS_AWS_ACCOUNTS` | unset | unset = the current credentials only (unchanged behaviour). `organization` = every ACTIVE account from `organizations:ListAccounts`. Or a comma list of 12-digit account ids |
+| `INFRALENS_AWS_ROLE_NAME` | `infralens-readonly` | Role to assume in each account (a path is fine: `security/infralens-scanner`) |
+| `INFRALENS_AWS_EXTERNAL_ID` | none | `ExternalId` for `sts:AssumeRole` (recommended; the module's `external_id`) |
+| `INFRALENS_AWS_MAX_PARALLEL` | `4` | Accounts scanned at the same time |
+| `INFRALENS_AWS_INCLUDE_CURRENT` | `true` | Also scan the calling account with the current credentials, without assuming a role |
+
+The same keys work in the policy file under `provider_options.aws` (`accounts`, `role_name`, `external_id`,
+`max_parallel`, `include_current`); the environment wins.
+
+```bash
+INFRALENS_PROVIDERS=aws INFRALENS_REGIONS=us-east-1,eu-west-1 \
+INFRALENS_AWS_ACCOUNTS=organization INFRALENS_AWS_EXTERNAL_ID=... infralens scan
+```
+
+- **Run it from the management account** (or a delegated administrator for AWS Organizations). That identity needs
+  `organizations:ListAccounts` (the `aws-readonly-role` module: `allow_organization_read = true`) and permission to
+  assume the role in the member accounts (`sts:AssumeRole` on `arn:aws:iam::*:role/infralens-readonly`).
+  Everything else runs as the member role.
+- **Deploy the role to every account** with the
+  [`organization` example](https://github.com/balakrishnagatla/infralens-modules/tree/main/modules/aws-readonly-role/examples/organization)
+  in `infralens-modules` (OpenTofu provider aliases assuming `OrganizationAccountAccessRole`, trusting your scanning
+  principal). For many accounts, use the same module from a CloudFormation StackSet or your account-vending pipeline.
+- **Findings** carry `account` (id) and `account_name` (from Organizations, else the id). Finding ids already include the
+  account, so the same resource id in two accounts never collides, and single-account ids do not change.
+- **A failed account never fails the scan.** An account whose role cannot be assumed (AccessDenied, role missing) is
+  listed in the scan's `errors` as `<account id> (<name>): <reason>`, and the rest of the scan completes. Findings
+  already stored for that account are kept (not marked resolved) until it can be read again.
+- **Parallelism and throttling.** At most `INFRALENS_AWS_MAX_PARALLEL` accounts at once; every AWS client retries
+  throttling with botocore's adaptive mode (up to 10 attempts). Assumed-role sessions are reused for about an hour
+  (one `AssumeRole` per account per scan, not per check).
+- **Per-agent account rules.** `accounts` and `deny_accounts` (see [agent policies](#agent-policies-and-sign-in)) hide findings,
+  changes and billed costs from other accounts and recompute the totals. A hidden finding can't be acknowledged or fixed.
+- **Costs.** With [Cost Explorer](#real-costs-cost-explorer) on, infralens fetches **once** from the calling account,
+  grouped by service and linked account, cached 24 hours like single-account (about $0.01 per API request, one
+  paginated fetch however many accounts). `cloud_costs` accepts `group_by="account"`, and `infralens costs
+  --group-by account` prints the same. Resource-level billed cost is not fetched in multi-account mode.
+- **Fixes stay single-account.** An approved fix only runs in the account the remediation role belongs to; a finding
+  from another account is refused with the account named. Use the recommended command in that account.
+- **Read-only proof.** The CI gate now accepts `sts:AssumeRole`, `sts:GetCallerIdentity` and
+  `organizations:List*/Describe*` as non-mutating and still fails on any other write. `infralens prove-readonly`
+  checks the CloudTrail of the account its credentials belong to, so for a member account run it with that account's
+  credentials; the default principals now include `role/infralens-readonly`. `AssumeRole` events in the management
+  account are STS housekeeping and are skipped.
+- **Limits.** A real Organization is not in CI (moto simulates 10 accounts); it is checked on the maintainer's own
+  account for v1.0. Scanning many accounts multiplies CloudWatch and CloudTrail read calls: keep `regions` short.
+
 ## Cloud exit report
 
 "How hard would it be to leave this cloud?" `infralens exit-report` (or the `exit_report` MCP tool) answers from
@@ -313,9 +366,12 @@ agents:
   - match: "*"
     deny_envs: [prod]             # never sees or acts on production
     deny_tools: [propose_fix]
+  - match: "oauth:team-data"
+    accounts: ["111122223333"]    # only this AWS account (ids are compared as text; quote them in YAML)
+    deny_accounts: ["999988887777"]  # never this one (see "Multiple AWS accounts")
 ```
 
-Rules can allow or deny tools, cap the scope, limit clouds, and hide findings by environment. Hidden findings
+Rules can allow or deny tools, cap the scope, limit clouds, and hide findings by environment or account. Hidden findings
 can't be acknowledged, suppressed or fixed by that agent either. Every refusal is in the audit log with the rule
 that caused it.
 
@@ -506,7 +562,7 @@ pip install -e ".[aws,k8s,dev]" && pytest -q && ruff check src tests demo
 - [ ] OpenCost MCP guardrails proposal (read-only scopes and an audit log)
 - [ ] Automation-level metadata per tool
 - [ ] **v1.0 AWS complete**: real costs, multi-account, top cost drivers, proof file, scale tests ([plan](docs/ROADMAP-v1.md))
-- [ ] Multi-account AWS (assume a read-only role per account)
+- [x] Multi-account AWS: assume a read-only role per account via Organizations (v0.11, real-Organization test pending)
 - [ ] Actual costs from Cost Explorer / Azure Cost Management alongside list-price estimates
 - [ ] GCP provider · Kubernetes idle workloads from metrics-server
 

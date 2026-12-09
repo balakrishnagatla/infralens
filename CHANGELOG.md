@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- **Multiple AWS accounts (AWS Organizations).** `INFRALENS_AWS_ACCOUNTS=organization` (or a comma list of
+  12-digit ids) scans every account by assuming a read-only role in each one (`INFRALENS_AWS_ROLE_NAME`, default
+  `infralens-readonly`; optional `INFRALENS_AWS_EXTERNAL_ID`), `INFRALENS_AWS_MAX_PARALLEL` accounts at a time
+  (default 4), and `INFRALENS_AWS_INCLUDE_CURRENT` (default true) for the calling account. Also under
+  `provider_options.aws` in the policy file. Unset = unchanged single-account behaviour
+  - Findings and changes carry `account_name` next to `account`. Finding ids already included the account, so
+    existing ids are unchanged and the same resource id in two accounts never collides
+  - A failed account (AccessDenied, missing role) is reported in the scan's errors as `<account>: <reason>` and
+    the rest of the scan completes; its stored findings are not marked resolved
+  - Every AWS client now retries throttling (botocore adaptive mode, 10 attempts)
+  - Agent rules gain `accounts` and `deny_accounts`; hidden findings, changes, ownership gaps and billed costs
+    are removed and the totals recomputed (`scan` ownership gaps are now filtered by agent rules too)
+  - Cost Explorer in multi-account mode: one fetch grouped by service and linked account, same 24 hour cache and
+    opt-in; `cloud_costs` accepts `group_by="account"` and `infralens costs --group-by account`
+  - Read-only proof gate: `sts:AssumeRole`, `sts:GetCallerIdentity` and `organizations:List*/Describe*` are
+    allowed as non-mutating; every other write still fails. `prove-readonly` also checks `role/infralens-readonly`
+  - Approved fixes refuse a finding from an account other than the remediation role's own
+  - The mock provider reports two accounts so demos and tests show the account fields
+  - IAM and example: `allow_organization_read` and `examples/organization` in the aws-readonly-role module
+
 - **Real costs from AWS Cost Explorer (opt-in).** New `cloud_costs` MCP tool and `infralens costs [--days N]
   [--refresh] [--json]` show billed cost per service for the last 30 days, with source, as-of time and a stale
   flag. Off unless `INFRALENS_COST_EXPLORER=1` or policy `costs.cost_explorer: true`. Results are cached in the
