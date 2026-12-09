@@ -51,7 +51,7 @@ everywhere: GitHub release, PyPI, container image, MCP Registry and Glama. Exter
 - [x] e2e MCP tests validate every tool response against its schema
 
 ### v1.0 Quickstart and release
-- [ ] 15-minute quickstart: deploy the role(s), scan, see billed savings, generate the proof file
+- [x] 15-minute quickstart: deploy the role(s), scan, see billed savings, generate the proof file
 - [ ] Tried end to end on the maintainer's own AWS account (single account and Organization); issues fixed
 - [ ] Docs, CHANGELOG and release notes; announce (talk, LinkedIn, CNCF Slack)
 
