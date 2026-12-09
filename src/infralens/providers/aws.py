@@ -104,6 +104,9 @@ class _Target:
     current: bool = False   # the calling account: scanned with the current credentials, no role assumed
 
 
+_ACCESS_DENIED = {"AccessDenied", "AccessDeniedException", "UnauthorizedOperation"}
+
+
 class AWSProvider(Provider):
     name = "aws"
 
@@ -191,6 +194,19 @@ class AWSProvider(Provider):
         targets += [_Target(i, names.get(i, i)) for i in ids if i != current or not cfg.include_current]
         return targets
 
+    def _member_botocore_session(self) -> Any:
+        """A botocore session for one member account that shares the caller's service-model loader. Every
+        botocore session otherwise parses and keeps its own copy of the service models (about 30 MB for the services
+        infralens reads), so memory grew with the number of accounts: 10 accounts held about 300 MB."""
+        import botocore.session
+
+        bs = botocore.session.Session()
+        try:
+            bs.register_component("data_loader", self.session._session.get_component("data_loader"))
+        except Exception:  # noqa: BLE001  a session without a loader keeps its own, as before
+            pass
+        return bs
+
     def _assume(self, account_id: str) -> tuple[Any, datetime | None]:
         import boto3
 
@@ -203,6 +219,7 @@ class AWSProvider(Provider):
             kw["ExternalId"] = cfg.external_id
         creds = self._client("sts", self.regions[0]).assume_role(**kw)["Credentials"]
         sess = boto3.session.Session(
+            botocore_session=self._member_botocore_session(),
             aws_access_key_id=creds["AccessKeyId"], aws_secret_access_key=creds["SecretAccessKey"],
             aws_session_token=creds["SessionToken"], region_name=self.regions[0])
         sess._infralens_account = account_id  # lets a call recorder attribute this session's calls
@@ -314,6 +331,73 @@ class AWSProvider(Provider):
         points = resp.get("Datapoints", [])
         return float(sum(p["Sum"] for p in points)) if points else None
 
+    def _metric_series(self, cw, namespace: str, metric: str, dim_name: str, ids: list[str], days: int,
+                       period: int, stats: tuple[str, ...]) -> dict[str, dict[str, list[float]]]:
+        """CloudWatch values for one metric of many resources, in batched GetMetricData calls (500 queries each)
+        instead of one GetMetricStatistics call per resource. Returns {resource id: {stat: [values]}}; a resource
+        CloudWatch has no datapoints for maps to empty lists."""
+        out: dict[str, dict[str, list[float]]] = {i: {s: [] for s in stats} for i in ids}
+        per_call = 500 // len(stats)
+        for start in range(0, len(ids), per_call):
+            chunk = ids[start:start + per_call]
+            queries, owner = [], {}
+            for n, rid in enumerate(chunk):
+                for stat in stats:
+                    qid = f"q{n}_{stat.lower()}"
+                    owner[qid] = (rid, stat)
+                    queries.append({"Id": qid, "ReturnData": True, "MetricStat": {
+                        "Metric": {"Namespace": namespace, "MetricName": metric,
+                                   "Dimensions": [{"Name": dim_name, "Value": rid}]},
+                        "Period": period, "Stat": stat}})
+            token: str | None = None
+            while True:
+                kw: dict[str, Any] = {"MetricDataQueries": queries, "StartTime": self.now - timedelta(days=days),
+                                      "EndTime": self.now}
+                if token:
+                    kw["NextToken"] = token
+                try:
+                    resp = cw.get_metric_data(**kw)
+                except Exception as exc:  # noqa: BLE001
+                    if getattr(exc, "response", {}).get("Error", {}).get("Code") not in _ACCESS_DENIED:
+                        raise
+                    # A read-only role deployed before v0.14 lacks cloudwatch:GetMetricData: keep working, one
+                    # GetMetricStatistics call per resource, until the role gains the action.
+                    return self._metric_series_legacy(cw, namespace, metric, dim_name, ids, days, period, stats)
+                for r in resp.get("MetricDataResults", []):
+                    rid, stat = owner[r["Id"]]
+                    out[rid][stat] += r.get("Values", [])
+                token = resp.get("NextToken")
+                if not token:
+                    break
+        return out
+
+    def _metric_series_legacy(self, cw, namespace: str, metric: str, dim_name: str, ids: list[str], days: int,
+                              period: int, stats: tuple[str, ...]) -> dict[str, dict[str, list[float]]]:
+        out: dict[str, dict[str, list[float]]] = {}
+        for rid in ids:
+            points = cw.get_metric_statistics(
+                Namespace=namespace, MetricName=metric, Dimensions=[{"Name": dim_name, "Value": rid}],
+                StartTime=self.now - timedelta(days=days), EndTime=self.now, Period=period,
+                Statistics=list(stats)).get("Datapoints", [])
+            out[rid] = {s: [p[s] for p in points] for s in stats}
+        return out
+
+    def _avg_max_metrics(self, cw, namespace: str, metric: str, dim_name: str, ids: list[str], days: int,
+                         ) -> dict[str, tuple[float | None, float | None]]:
+        """Batched `_avg_metric`: {id: (average, maximum)} over 6-hour periods, (None, None) without data."""
+        series = self._metric_series(cw, namespace, metric, dim_name, ids, days, 3600 * 6, ("Average", "Maximum"))
+        out: dict[str, tuple[float | None, float | None]] = {}
+        for rid, s in series.items():
+            avgs, maxs = s["Average"], s["Maximum"]
+            out[rid] = ((round(sum(avgs) / len(avgs), 2), round(max(maxs), 2)) if avgs and maxs else (None, None))
+        return out
+
+    def _sum_metrics(self, cw, namespace: str, metric: str, dim_name: str, ids: list[str], days: int,
+                     ) -> dict[str, float | None]:
+        """Batched `_sum_metric`: {id: total over the lookback, or None when CloudWatch has no datapoints}."""
+        series = self._metric_series(cw, namespace, metric, dim_name, ids, days, 86400, ("Sum",))
+        return {rid: (float(sum(s["Sum"])) if s["Sum"] else None) for rid, s in series.items()}
+
     def _check(self, label: str, fn: Callable[..., list[Finding]], *args) -> list[Finding]:
         """Run one check; an API error is recorded (and never loses the other checks' findings).
         The account counts as partly scanned, so its stored findings are not marked resolved on this run."""
@@ -403,50 +487,59 @@ class AWSProvider(Provider):
         ec2 = self._client("ec2", region)
         cw = self._client("cloudwatch", region)
         wp = self.policy.savings
-        out = []
+        rows: list[tuple[dict, str, dict]] = []     # (instance, state, tags): only running and stopped matter
         for page in ec2.get_paginator("describe_instances").paginate():
             for r in page["Reservations"]:
                 for i in r["Instances"]:
-                    iid, itype = i["InstanceId"], i.get("InstanceType", "unknown")
                     state = i.get("State", {}).get("Name")
-                    tags = _tags(i.get("Tags"))
-                    if state == "running":
-                        avg, mx = self._avg_metric(
-                            cw, "AWS/EC2", "CPUUtilization", [{"Name": "InstanceId", "Value": iid}],
-                            wp.idle_lookback_days)
-                        if avg is None or avg >= wp.idle_cpu_percent:
-                            continue
-                        cost = aws_ec2_monthly(itype)
-                        out.append(self._f(
-                            region, category=Category.SAVINGS, check="idle_instance", resource_type="ec2_instance",
-                            resource_id=iid,
-                            title=f"{itype} averaging {avg}% CPU over {wp.idle_lookback_days} days",
-                            severity=Severity.HIGH if cost >= 100 else Severity.MEDIUM,
-                            est_monthly_cost_usd=cost,
-                            evidence={"instance_type": itype, "avg_cpu": avg, "max_cpu": mx,
-                                      "lookback_days": wp.idle_lookback_days, "name": tags.get("Name")},
-                            recommendation=f"Stop or right-size: aws ec2 stop-instances --instance-ids {iid}"
-                                           f" --region {region}",
-                            tags=tags))
-                    elif state == "stopped":
-                        launched = i.get("LaunchTime")
-                        stopped_days = _age_days(launched, self.now)
-                        if stopped_days < wp.stopped_instance_days:
-                            continue
-                        vol_ids = [m["Ebs"]["VolumeId"] for m in i.get("BlockDeviceMappings", []) if "Ebs" in m]
-                        cost = 0.0
-                        if vol_ids:
-                            for v in ec2.describe_volumes(VolumeIds=vol_ids)["Volumes"]:
-                                cost += aws_ebs_monthly(v["Size"], v.get("VolumeType", "gp3"))
-                        out.append(self._f(
-                            region, category=Category.SAVINGS, check="stopped_instance",
-                            resource_type="ec2_instance", resource_id=iid,
-                            title=f"{itype} stopped for {int(stopped_days)}+ days; its disks still bill",
-                            severity=Severity.LOW, est_monthly_cost_usd=round(cost, 2),
-                            evidence={"instance_type": itype, "stopped_days_at_least": int(stopped_days),
-                                      "volumes": vol_ids},
-                            recommendation="Create an AMI if needed, then terminate the instance.",
-                            tags=tags))
+                    if state in ("running", "stopped"):
+                        rows.append((i, state, _tags(i.get("Tags"))))
+        # One batched CloudWatch query for every running instance and one batched DescribeVolumes for every
+        # stopped one, never a call per instance: the API calls of a scan must not grow with the instance count.
+        running = [i["InstanceId"] for i, state, _ in rows if state == "running"]
+        cpu = self._avg_max_metrics(cw, "AWS/EC2", "CPUUtilization", "InstanceId", running, wp.idle_lookback_days)
+        stopped_old = {i["InstanceId"]: [m["Ebs"]["VolumeId"] for m in i.get("BlockDeviceMappings", [])
+                                         if "Ebs" in m]
+                       for i, state, _ in rows
+                       if state == "stopped" and _age_days(i.get("LaunchTime"), self.now) >= wp.stopped_instance_days}
+        all_vols = sorted({v for vs in stopped_old.values() for v in vs})
+        volumes: dict[str, dict] = {}
+        for k in range(0, len(all_vols), 200):
+            for v in ec2.describe_volumes(VolumeIds=all_vols[k:k + 200])["Volumes"]:
+                volumes[v["VolumeId"]] = v
+        out = []
+        for i, state, tags in rows:
+            iid, itype = i["InstanceId"], i.get("InstanceType", "unknown")
+            if state == "running":
+                avg, mx = cpu[iid]
+                if avg is None or avg >= wp.idle_cpu_percent:
+                    continue
+                cost = aws_ec2_monthly(itype)
+                out.append(self._f(
+                    region, category=Category.SAVINGS, check="idle_instance", resource_type="ec2_instance",
+                    resource_id=iid,
+                    title=f"{itype} averaging {avg}% CPU over {wp.idle_lookback_days} days",
+                    severity=Severity.HIGH if cost >= 100 else Severity.MEDIUM,
+                    est_monthly_cost_usd=cost,
+                    evidence={"instance_type": itype, "avg_cpu": avg, "max_cpu": mx,
+                              "lookback_days": wp.idle_lookback_days, "name": tags.get("Name")},
+                    recommendation=f"Stop or right-size: aws ec2 stop-instances --instance-ids {iid}"
+                                   f" --region {region}",
+                    tags=tags))
+            elif iid in stopped_old:
+                stopped_days = _age_days(i.get("LaunchTime"), self.now)
+                vol_ids = stopped_old[iid]
+                cost = sum(aws_ebs_monthly(volumes[v]["Size"], volumes[v].get("VolumeType", "gp3"))
+                           for v in vol_ids if v in volumes)
+                out.append(self._f(
+                    region, category=Category.SAVINGS, check="stopped_instance",
+                    resource_type="ec2_instance", resource_id=iid,
+                    title=f"{itype} stopped for {int(stopped_days)}+ days; its disks still bill",
+                    severity=Severity.LOW, est_monthly_cost_usd=round(cost, 2),
+                    evidence={"instance_type": itype, "stopped_days_at_least": int(stopped_days),
+                              "volumes": vol_ids},
+                    recommendation="Create an AMI if needed, then terminate the instance.",
+                    tags=tags))
         return out
 
     def _idle_rds(self, region: str) -> list[Finding]:
@@ -455,15 +548,16 @@ class AWSProvider(Provider):
         days = self.policy.savings.idle_lookback_days
         out = []
         try:
-            dbs = rds.describe_db_instances().get("DBInstances", [])
+            dbs = [d for page in rds.get_paginator("describe_db_instances").paginate()
+                   for d in page.get("DBInstances", [])]
         except Exception:  # noqa: BLE001
             return out
-        for db in dbs:
-            if db.get("DBInstanceStatus") != "available":
-                continue
+        live = [db for db in dbs if db.get("DBInstanceStatus") == "available"]
+        conns = self._avg_max_metrics(cw, "AWS/RDS", "DatabaseConnections", "DBInstanceIdentifier",
+                                      [db["DBInstanceIdentifier"] for db in live], days)
+        for db in live:
             dbid = db["DBInstanceIdentifier"]
-            _, mx = self._avg_metric(cw, "AWS/RDS", "DatabaseConnections",
-                                     [{"Name": "DBInstanceIdentifier", "Value": dbid}], days, "Average")
+            mx = conns[dbid][1]
             if mx is None or mx > 0:
                 continue
             cls, storage = db.get("DBInstanceClass", ""), db.get("AllocatedStorage", 0)
@@ -484,30 +578,31 @@ class AWSProvider(Provider):
         cw = self._client("cloudwatch", region)
         days = self.policy.savings.idle_lookback_days
         out = []
-        for page in ec2.get_paginator("describe_nat_gateways").paginate(
-                Filter=[{"Name": "state", "Values": ["available"]}]):
-            for ngw in page.get("NatGateways", []):
-                nid = ngw["NatGatewayId"]
-                dims = [{"Name": "NatGatewayId", "Value": nid}]
-                sent = self._sum_metric(cw, "AWS/NATGateway", "BytesOutToDestination", dims, days)
-                received = self._sum_metric(cw, "AWS/NATGateway", "BytesInFromSource", dims, days)
-                seen = [v for v in (sent, received) if v is not None]
-                if not seen:
-                    if _age_days(ngw.get("CreateTime"), self.now) < days:
-                        continue          # no data yet: too new to call idle
-                elif sum(seen) > IDLE_NAT_BYTES:
-                    continue
-                cost = aws_nat_gateway_monthly()
-                out.append(self._f(
-                    region, category=Category.SAVINGS, check="idle_nat_gateway", resource_type="nat_gateway",
-                    resource_id=nid, title=f"NAT gateway moved almost no data in {days} days",
-                    severity=Severity.MEDIUM if cost >= 20 else Severity.LOW, est_monthly_cost_usd=cost,
-                    evidence={"lookback_days": days, "bytes_out_to_destination": sent or 0,
-                              "bytes_in_from_source": received or 0, "vpc_id": ngw.get("VpcId"),
-                              "subnet_id": ngw.get("SubnetId")},
-                    recommendation="Confirm nothing routes through it, then: aws ec2 delete-nat-gateway "
-                                   f"--nat-gateway-id {nid} --region {region}",
-                    tags=_tags(ngw.get("Tags"))))
+        nats = [n for page in ec2.get_paginator("describe_nat_gateways").paginate(
+                Filter=[{"Name": "state", "Values": ["available"]}]) for n in page.get("NatGateways", [])]
+        ids = [n["NatGatewayId"] for n in nats]
+        sent_by = self._sum_metrics(cw, "AWS/NATGateway", "BytesOutToDestination", "NatGatewayId", ids, days)
+        received_by = self._sum_metrics(cw, "AWS/NATGateway", "BytesInFromSource", "NatGatewayId", ids, days)
+        for ngw in nats:
+            nid = ngw["NatGatewayId"]
+            sent, received = sent_by[nid], received_by[nid]
+            seen = [v for v in (sent, received) if v is not None]
+            if not seen:
+                if _age_days(ngw.get("CreateTime"), self.now) < days:
+                    continue          # no data yet: too new to call idle
+            elif sum(seen) > IDLE_NAT_BYTES:
+                continue
+            cost = aws_nat_gateway_monthly()
+            out.append(self._f(
+                region, category=Category.SAVINGS, check="idle_nat_gateway", resource_type="nat_gateway",
+                resource_id=nid, title=f"NAT gateway moved almost no data in {days} days",
+                severity=Severity.MEDIUM if cost >= 20 else Severity.LOW, est_monthly_cost_usd=cost,
+                evidence={"lookback_days": days, "bytes_out_to_destination": sent or 0,
+                          "bytes_in_from_source": received or 0, "vpc_id": ngw.get("VpcId"),
+                          "subnet_id": ngw.get("SubnetId")},
+                recommendation="Confirm nothing routes through it, then: aws ec2 delete-nat-gateway "
+                               f"--nat-gateway-id {nid} --region {region}",
+                tags=_tags(ngw.get("Tags"))))
         return out
 
     def _idle_load_balancers(self, region: str) -> list[Finding]:
@@ -515,34 +610,36 @@ class AWSProvider(Provider):
         cw = self._client("cloudwatch", region)
         days = self.policy.savings.idle_lookback_days
         flagged: list[tuple[dict, dict]] = []
-        for page in elb.get_paginator("describe_load_balancers").paginate():
-            for lb in page.get("LoadBalancers", []):
-                kind = lb.get("Type")
-                if kind not in IDLE_LB_MAX_COUNT or lb.get("State", {}).get("Code") == "failed":
-                    continue
-                dim = lb["LoadBalancerArn"].split("loadbalancer/", 1)[-1]
-                ns, metric = (("AWS/ApplicationELB", "RequestCount") if kind == "application"
-                              else ("AWS/NetworkELB", "NewFlowCount"))
-                total = self._sum_metric(cw, ns, metric, [{"Name": "LoadBalancer", "Value": dim}], days)
-                if total is None:
-                    no_traffic = _age_days(lb.get("CreatedTime"), self.now) >= days
-                else:
-                    no_traffic = total <= IDLE_LB_MAX_COUNT[kind]
-                tgs = self._target_groups(elb, lb["LoadBalancerArn"])
-                healthy = 0
-                for tg in tgs:
-                    health = elb.describe_target_health(TargetGroupArn=tg["TargetGroupArn"])
-                    healthy += sum(1 for h in health.get("TargetHealthDescriptions", [])
-                                   if h.get("TargetHealth", {}).get("State") == "healthy")
-                no_targets = bool(tgs) and healthy == 0
-                if not (no_traffic or no_targets):
-                    continue
-                reasons = ([f"{'requests' if kind == 'application' else 'new flows'}: "
-                            f"{int(total or 0)} in {days} days"] if no_traffic else [])
-                reasons += [f"no healthy targets in {len(tgs)} target group(s)"] if no_targets else []
-                flagged.append((lb, {"kind": kind, "total": int(total or 0), "reasons": reasons,
-                                     "target_groups": len(tgs), "healthy_targets": healthy,
-                                     "no_traffic": no_traffic, "no_healthy_targets": no_targets}))
+        lbs = [lb for page in elb.get_paginator("describe_load_balancers").paginate()
+               for lb in page.get("LoadBalancers", [])
+               if lb.get("Type") in IDLE_LB_MAX_COUNT and lb.get("State", {}).get("Code") != "failed"]
+        totals: dict[str, float | None] = {}
+        for kind, ns, metric in (("application", "AWS/ApplicationELB", "RequestCount"),
+                                 ("network", "AWS/NetworkELB", "NewFlowCount")):
+            dims = [lb["LoadBalancerArn"].split("loadbalancer/", 1)[-1] for lb in lbs if lb["Type"] == kind]
+            totals.update(self._sum_metrics(cw, ns, metric, "LoadBalancer", dims, days))
+        for lb in lbs:
+            kind = lb["Type"]
+            total = totals[lb["LoadBalancerArn"].split("loadbalancer/", 1)[-1]]
+            if total is None:
+                no_traffic = _age_days(lb.get("CreatedTime"), self.now) >= days
+            else:
+                no_traffic = total <= IDLE_LB_MAX_COUNT[kind]
+            tgs = self._target_groups(elb, lb["LoadBalancerArn"])
+            healthy = 0
+            for tg in tgs:
+                health = elb.describe_target_health(TargetGroupArn=tg["TargetGroupArn"])
+                healthy += sum(1 for h in health.get("TargetHealthDescriptions", [])
+                               if h.get("TargetHealth", {}).get("State") == "healthy")
+            no_targets = bool(tgs) and healthy == 0
+            if not (no_traffic or no_targets):
+                continue
+            reasons = ([f"{'requests' if kind == 'application' else 'new flows'}: "
+                        f"{int(total or 0)} in {days} days"] if no_traffic else [])
+            reasons += [f"no healthy targets in {len(tgs)} target group(s)"] if no_targets else []
+            flagged.append((lb, {"kind": kind, "total": int(total or 0), "reasons": reasons,
+                                 "target_groups": len(tgs), "healthy_targets": healthy,
+                                 "no_traffic": no_traffic, "no_healthy_targets": no_targets}))
         tags = self._lb_tags(elb, [lb["LoadBalancerArn"] for lb, _ in flagged])
         out = []
         for lb, info in flagged:

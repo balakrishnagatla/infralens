@@ -179,7 +179,33 @@ Then ask:
 Every tool has a title and read-only / state-changing annotations, and every parameter has a description and
 limits, so an agent can call them correctly without guessing.
 
+### Output schemas
+
+Every tool also advertises an `outputSchema` and returns `structuredContent` that validates against it, next to the
+same JSON as text (so clients that only read text keep working). Each schema documents every field and carries a short
+example; [docs/TOOLS.md](docs/TOOLS.md) lists all tools with their inputs, output fields and examples, and is generated
+from the server (`python scripts/gen_tools_doc.py`). A refused or failed call returns only `{"error": "..."}`, so
+read `error` first. The end-to-end tests validate every tool's real response against its schema.
+
 Plus the prompts `morning_check` and `investigate(service)`.
+
+## Scale
+
+A CI test runs a full scan of a simulated AWS Organization (moto): 10 member accounts x 3 regions, about 3,800
+resources (instances, gp2/gp3 volumes, Elastic IPs, snapshots, log groups, S3 buckets, NAT gateways and ALBs), and
+fails if it breaks a budget. Measured on one developer machine, with the budget in brackets:
+
+| | Measured | Budget |
+|---|---|---|
+| Scan time (4 accounts in parallel) | 22 s | 70 s |
+| AWS API calls (all read-only) | 1,484 (about 44 per account and region) | 1,850 |
+| Peak memory | 43 MB | 90 MB |
+
+API calls grow with accounts x regions, not with resources: the same org with 60% fewer resources makes the same
+number of calls, because CloudWatch metrics and volume lookups are batched. What stays per item is what AWS offers no
+bulk call for: S3 bucket settings, load balancer target health, and error-spike searches (at most 25 log groups per
+region). Simulated time is not real AWS latency; treat these as regression budgets, not a promise. Run it with
+`pytest -m scale`.
 
 ## Watch mode
 
@@ -604,6 +630,9 @@ is a great first PR.
 ```bash
 pip install -e ".[aws,k8s,dev]" && pytest -q && ruff check src tests demo
 ```
+
+`pytest -m scale` runs the scale test (a few minutes; CI runs it as a separate job). After changing a tool's return
+model in `src/infralens/schemas.py`, run `python scripts/gen_tools_doc.py` to refresh `docs/TOOLS.md`.
 
 ## Roadmap
 

@@ -35,7 +35,7 @@ k8s = ["kubernetes>=30"]
 ai = ["litellm>=1.40"]
 oauth = ["pyjwt[crypto]>=2.8"]
 all = ["infralens-mcp[aws,azure,k8s,ai,oauth]"]
-dev = ["pytest>=8", "kubernetes>=30", "moto[ec2,logs,cloudwatch,cloudtrail,rds,s3,secretsmanager,dynamodb,sqs,sns]>=5", "boto3>=1.34", "ruff>=0.5", "pyjwt[crypto]>=2.8"]
+dev = ["pytest>=8", "kubernetes>=30", "moto[ec2,logs,cloudwatch,cloudtrail,rds,s3,secretsmanager,dynamodb,sqs,sns]>=5", "boto3>=1.34", "ruff>=0.5", "pyjwt[crypto]>=2.8", "jsonschema>=4"]
 
 [project.scripts]
 infralens = "infralens.cli:main"
@@ -47,6 +47,8 @@ packages = ["src/infralens"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+addopts = "-m 'not scale'"
+markers = ["scale: simulated 10-account x 3-region organisation with time, API-call and memory budgets (CI runs it as its own job; select with -m scale)"]
 
 [tool.ruff]
 line-length = 120

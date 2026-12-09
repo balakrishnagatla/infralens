@@ -47,7 +47,7 @@ def test_pass_proof_has_every_section(aws):  # noqa: F811
     scan = pr["scan"]
     assert scan["all_reads"] is True and scan["non_read_calls"] == []
     ops = {f"{c['service']}:{c['operation']}" for c in scan["api_calls"]}
-    assert {"ec2:DescribeVolumes", "sts:GetCallerIdentity", "cloudwatch:GetMetricStatistics"} <= ops, sorted(ops)
+    assert {"ec2:DescribeVolumes", "sts:GetCallerIdentity", "cloudwatch:GetMetricData"} <= ops, sorted(ops)
     first = scan["api_calls"][0]
     assert set(first) == {"account", "service", "operation", "region", "count", "read"}
     assert scan["totals"]["calls"] == sum(c["count"] for c in scan["api_calls"]) > 20
