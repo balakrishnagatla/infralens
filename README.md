@@ -480,6 +480,7 @@ pip install -e ".[aws,k8s,dev]" && pytest -q && ruff check src tests demo
 - [ ] Real-user feedback round (first 3-5 teams)
 - [ ] OpenCost MCP guardrails proposal (read-only scopes and an audit log)
 - [ ] Automation-level metadata per tool
+- [ ] **v1.0 AWS complete**: real costs, multi-account, top cost drivers, proof file, scale tests ([plan](docs/ROADMAP-v1.md))
 - [ ] Multi-account AWS (assume a read-only role per account)
 - [ ] Actual costs from Cost Explorer / Azure Cost Management alongside list-price estimates
 - [ ] GCP provider · Kubernetes idle workloads from metrics-server
