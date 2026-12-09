@@ -476,12 +476,11 @@ pip install -e ".[aws,k8s,dev]" && pytest -q && ruff check src tests demo
 - [x] Read-only proof: CI gate on every AWS call, CloudTrail check on a live account
 - [x] Ops context: owners, runbooks and history for a service, each with source and as-of time (v0.8)
 - [x] Tool definitions for agents: documented parameters, titles and end-to-end MCP tests (v0.9.0)
-- [ ] glama.json and related-servers polish
-- [ ] Real-user feedback round
+- [x] Listed on Glama (A coherence) and mcpservers.org, with glama.json
+- [ ] Real-user feedback round (first 3-5 teams)
 - [ ] OpenCost MCP guardrails proposal (read-only scopes and an audit log)
 - [ ] Automation-level metadata per tool
 - [ ] Multi-account AWS (assume a read-only role per account)
-- [ ] OAuth 2.1 for the hosted MCP server
 - [ ] Actual costs from Cost Explorer / Azure Cost Management alongside list-price estimates
 - [ ] GCP provider · Kubernetes idle workloads from metrics-server
 
