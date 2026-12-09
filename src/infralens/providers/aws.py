@@ -17,7 +17,27 @@ from typing import Any
 from ..models import Category, Change, Finding, Severity, utcnow
 from . import aws_accounts
 from .base import Provider
-from .pricing import AWS, HOURS_PER_MONTH, aws_ebs_monthly, aws_ec2_monthly, aws_rds_monthly
+from .pricing import (
+    AWS,
+    HOURS_PER_MONTH,
+    aws_ebs_monthly,
+    aws_ec2_monthly,
+    aws_gp2_to_gp3_savings,
+    aws_lb_monthly,
+    aws_log_storage_monthly,
+    aws_nat_gateway_monthly,
+    aws_rds_monthly,
+    aws_s3_storage_monthly,
+    gp2_baseline_iops,
+    gp3_extra_iops,
+)
+
+# "About zero" traffic over the lookback window. A NAT gateway moving less than 1 MB in a week, or a load balancer
+# with a handful of requests (health checks and port scans), is not serving anyone.
+IDLE_NAT_BYTES = 1_000_000
+IDLE_LB_MAX_COUNT = {"application": 10, "network": 100}
+MULTIPART_MIN_AGE_DAYS = 7
+MULTIPART_MAX_UPLOADS = 200     # uploads whose parts are sized per bucket; keeps ListParts calls bounded
 
 
 def _tags(tag_list: list[dict] | None) -> dict[str, str]:
@@ -214,7 +234,14 @@ class AWSProvider(Provider):
 
         def run(t: _Target) -> list:
             try:
-                return getattr(self._child(t), method)(*args)
+                child = self._child(t)
+                try:
+                    return getattr(child, method)(*args)
+                finally:  # a check that failed inside the account is reported against that account
+                    errs, failed = child.drain_errors()
+                    with self._lock:
+                        self._errors += [f"{self._label(t)}: {e}" for e in errs]
+                        self._failed_accounts |= failed
             except Exception as exc:  # noqa: BLE001
                 self._note_failure(self._label(t), t.id, exc)
                 return []
@@ -278,6 +305,23 @@ class AWSProvider(Provider):
         mx = max(p["Maximum"] for p in points)
         return round(avg, 2), round(mx, 2)
 
+    def _sum_metric(self, cw, namespace: str, metric: str, dims: list[dict], days: int) -> float | None:
+        """Total of a metric over the lookback, or None when CloudWatch has no datapoints at all."""
+        resp = cw.get_metric_statistics(
+            Namespace=namespace, MetricName=metric, Dimensions=dims,
+            StartTime=self.now - timedelta(days=days), EndTime=self.now, Period=86400, Statistics=["Sum"])
+        points = resp.get("Datapoints", [])
+        return float(sum(p["Sum"] for p in points)) if points else None
+
+    def _check(self, label: str, fn: Callable[..., list[Finding]], *args) -> list[Finding]:
+        """Run one check; an API error is recorded (and never loses the other checks' findings).
+        The account counts as partly scanned, so its stored findings are not marked resolved on this run."""
+        try:
+            return fn(*args)
+        except Exception as exc:  # noqa: BLE001
+            self._note_failure(label, self.account, exc)
+            return []
+
     # -- savings ---------------------------------------------------------------
     def find_cost_savings(self) -> list[Finding]:
         if self.multi:
@@ -289,6 +333,11 @@ class AWSProvider(Provider):
             out += self._old_snapshots(region)
             out += self._instances(region)
             out += self._idle_rds(region)
+            out += self._check(f"idle NAT gateways ({region})", self._idle_nat_gateways, region)
+            out += self._check(f"idle load balancers ({region})", self._idle_load_balancers, region)
+            out += self._check(f"gp2 volumes ({region})", self._gp2_volumes, region)
+            out += self._check(f"log group retention ({region})", self._log_groups_no_retention, region)
+        out += self._check("s3 buckets", self._s3_buckets)   # S3 is global: once per account, not per region
         return out
 
     def _unattached_volumes(self, region: str) -> list[Finding]:
@@ -427,6 +476,240 @@ class AWSProvider(Provider):
                                f"{dbid} --final-db-snapshot-identifier {dbid}-final --region {region}",
                 tags=tags))
         return out
+
+    # -- top cost drivers (v0.12) -----------------------------------------------
+    def _idle_nat_gateways(self, region: str) -> list[Finding]:
+        ec2 = self._client("ec2", region)
+        cw = self._client("cloudwatch", region)
+        days = self.policy.savings.idle_lookback_days
+        out = []
+        for page in ec2.get_paginator("describe_nat_gateways").paginate(
+                Filter=[{"Name": "state", "Values": ["available"]}]):
+            for ngw in page.get("NatGateways", []):
+                nid = ngw["NatGatewayId"]
+                dims = [{"Name": "NatGatewayId", "Value": nid}]
+                sent = self._sum_metric(cw, "AWS/NATGateway", "BytesOutToDestination", dims, days)
+                received = self._sum_metric(cw, "AWS/NATGateway", "BytesInFromSource", dims, days)
+                seen = [v for v in (sent, received) if v is not None]
+                if not seen:
+                    if _age_days(ngw.get("CreateTime"), self.now) < days:
+                        continue          # no data yet: too new to call idle
+                elif sum(seen) > IDLE_NAT_BYTES:
+                    continue
+                cost = aws_nat_gateway_monthly()
+                out.append(self._f(
+                    region, category=Category.SAVINGS, check="idle_nat_gateway", resource_type="nat_gateway",
+                    resource_id=nid, title=f"NAT gateway moved almost no data in {days} days",
+                    severity=Severity.MEDIUM if cost >= 20 else Severity.LOW, est_monthly_cost_usd=cost,
+                    evidence={"lookback_days": days, "bytes_out_to_destination": sent or 0,
+                              "bytes_in_from_source": received or 0, "vpc_id": ngw.get("VpcId"),
+                              "subnet_id": ngw.get("SubnetId")},
+                    recommendation="Confirm nothing routes through it, then: aws ec2 delete-nat-gateway "
+                                   f"--nat-gateway-id {nid} --region {region}",
+                    tags=_tags(ngw.get("Tags"))))
+        return out
+
+    def _idle_load_balancers(self, region: str) -> list[Finding]:
+        elb = self._client("elbv2", region)
+        cw = self._client("cloudwatch", region)
+        days = self.policy.savings.idle_lookback_days
+        flagged: list[tuple[dict, dict]] = []
+        for page in elb.get_paginator("describe_load_balancers").paginate():
+            for lb in page.get("LoadBalancers", []):
+                kind = lb.get("Type")
+                if kind not in IDLE_LB_MAX_COUNT or lb.get("State", {}).get("Code") == "failed":
+                    continue
+                dim = lb["LoadBalancerArn"].split("loadbalancer/", 1)[-1]
+                ns, metric = (("AWS/ApplicationELB", "RequestCount") if kind == "application"
+                              else ("AWS/NetworkELB", "NewFlowCount"))
+                total = self._sum_metric(cw, ns, metric, [{"Name": "LoadBalancer", "Value": dim}], days)
+                if total is None:
+                    no_traffic = _age_days(lb.get("CreatedTime"), self.now) >= days
+                else:
+                    no_traffic = total <= IDLE_LB_MAX_COUNT[kind]
+                tgs = self._target_groups(elb, lb["LoadBalancerArn"])
+                healthy = 0
+                for tg in tgs:
+                    health = elb.describe_target_health(TargetGroupArn=tg["TargetGroupArn"])
+                    healthy += sum(1 for h in health.get("TargetHealthDescriptions", [])
+                                   if h.get("TargetHealth", {}).get("State") == "healthy")
+                no_targets = bool(tgs) and healthy == 0
+                if not (no_traffic or no_targets):
+                    continue
+                reasons = ([f"{'requests' if kind == 'application' else 'new flows'}: "
+                            f"{int(total or 0)} in {days} days"] if no_traffic else [])
+                reasons += [f"no healthy targets in {len(tgs)} target group(s)"] if no_targets else []
+                flagged.append((lb, {"kind": kind, "total": int(total or 0), "reasons": reasons,
+                                     "target_groups": len(tgs), "healthy_targets": healthy,
+                                     "no_traffic": no_traffic, "no_healthy_targets": no_targets}))
+        tags = self._lb_tags(elb, [lb["LoadBalancerArn"] for lb, _ in flagged])
+        out = []
+        for lb, info in flagged:
+            cost = aws_lb_monthly()
+            label = "ALB" if info["kind"] == "application" else "NLB"
+            out.append(self._f(
+                region, category=Category.SAVINGS, check="idle_load_balancer", resource_type="load_balancer",
+                resource_id=lb["LoadBalancerName"],
+                title=f"{label} {lb['LoadBalancerName']}: " + "; ".join(info["reasons"]),
+                severity=Severity.MEDIUM if cost >= 20 else Severity.LOW, est_monthly_cost_usd=cost,
+                evidence={"type": info["kind"], "lookback_days": days,
+                          "requests_or_new_flows": info["total"], "target_groups": info["target_groups"],
+                          "healthy_targets": info["healthy_targets"], "no_traffic": info["no_traffic"],
+                          "no_healthy_targets": info["no_healthy_targets"], "arn": lb["LoadBalancerArn"],
+                          "dns_name": lb.get("DNSName")},
+                recommendation="Confirm nothing uses it, then: aws elbv2 delete-load-balancer "
+                               f"--load-balancer-arn {lb['LoadBalancerArn']} --region {region}",
+                tags=tags.get(lb["LoadBalancerArn"], {})))
+        return out
+
+    @staticmethod
+    def _target_groups(elb, lb_arn: str) -> list[dict]:
+        try:
+            return elb.describe_target_groups(LoadBalancerArn=lb_arn).get("TargetGroups", [])
+        except Exception as exc:  # noqa: BLE001
+            if getattr(exc, "response", {}).get("Error", {}).get("Code") == "TargetGroupNotFound":
+                return []     # a load balancer with no target groups (some emulators answer with an error)
+            raise
+
+    @staticmethod
+    def _lb_tags(elb, arns: list[str]) -> dict[str, dict[str, str]]:
+        out: dict[str, dict[str, str]] = {}
+        for i in range(0, len(arns), 20):
+            try:
+                for d in elb.describe_tags(ResourceArns=arns[i:i + 20]).get("TagDescriptions", []):
+                    out[d["ResourceArn"]] = _tags(d.get("Tags"))
+            except Exception:  # noqa: BLE001  tags only feed ignore and owner rules
+                pass
+        return out
+
+    def _gp2_volumes(self, region: str) -> list[Finding]:
+        ec2 = self._client("ec2", region)
+        out = []
+        for page in ec2.get_paginator("describe_volumes").paginate(
+                Filters=[{"Name": "volume-type", "Values": ["gp2"]},
+                         # available volumes are already covered by unattached_volume;
+                         # counting them here too would double the savings total
+                         {"Name": "status", "Values": ["in-use"]}]):
+            for v in page["Volumes"]:
+                size, vid = v["Size"], v["VolumeId"]
+                saving = aws_gp2_to_gp3_savings(size)
+                if saving <= 0:
+                    continue
+                extra = gp3_extra_iops(size)
+                attached = [a["InstanceId"] for a in v.get("Attachments", []) if a.get("InstanceId")]
+                out.append(self._f(
+                    region, category=Category.SAVINGS, check="gp2_to_gp3", resource_type="ebs_volume",
+                    resource_id=vid, title=f"{size} GiB gp2 volume would cost less as gp3",
+                    severity=Severity.LOW, est_monthly_cost_usd=saving,
+                    evidence={"size_gb": size, "state": v.get("State"), "attached_to": attached,
+                              "gp2_baseline_iops": gp2_baseline_iops(size), "gp3_extra_iops_to_provision": extra,
+                              "approved_fix": "gp2_to_gp3 (non-destructive, online, no detach)"},
+                    recommendation=(f"aws ec2 modify-volume --volume-id {vid} --volume-type gp3"
+                                    + (f" --iops {gp2_baseline_iops(size)}" if extra else "")
+                                    + f" --region {region}  (online change; or propose_fix for a person to approve)"),
+                    tags=_tags(v.get("Tags"))))
+        return out
+
+    def _log_groups_no_retention(self, region: str) -> list[Finding]:
+        logs = self._client("logs", region)
+        groups = [g for page in logs.get_paginator("describe_log_groups").paginate()
+                  for g in page.get("logGroups", [])
+                  if g.get("retentionInDays") is None and g.get("storedBytes", 0) > 0]
+        out = []
+        for g in sorted(groups, key=lambda g: g["storedBytes"], reverse=True):
+            cost = aws_log_storage_monthly(g["storedBytes"])
+            name = g["logGroupName"]
+            out.append(self._f(
+                region, category=Category.SAVINGS, check="log_group_no_retention", resource_type="log_group",
+                resource_id=name,
+                title=f"Log group keeps logs forever ({g['storedBytes'] / 1024**3:.1f} GiB stored)",
+                severity=Severity.MEDIUM if cost >= 20 else Severity.LOW, est_monthly_cost_usd=cost,
+                evidence={"stored_bytes": g["storedBytes"], "stored_gb": round(g["storedBytes"] / 1024**3, 2),
+                          "retention_days": None},
+                recommendation=f"aws logs put-retention-policy --log-group-name {name} --retention-in-days 30"
+                               f" --region {region}  (pick the period your compliance needs)",
+                tags={}))
+        return out
+
+    def _s3_buckets(self) -> list[Finding]:
+        s3 = self._client("s3", self.regions[0])
+        out: list[Finding] = []
+        for b in s3.list_buckets().get("Buckets", []):
+            name = b["Name"]
+            try:
+                loc = s3.get_bucket_location(Bucket=name).get("LocationConstraint") or "us-east-1"
+                region = "eu-west-1" if loc == "EU" else loc
+                out += self._s3_bucket(name, region)
+            except Exception as exc:  # noqa: BLE001  one bucket (access denied, deleted meanwhile) is skipped
+                self._note_failure(f"s3 bucket {name}", None, exc)
+        return out
+
+    def _s3_bucket(self, name: str, region: str) -> list[Finding]:
+        from botocore.exceptions import ClientError
+
+        c = self._client("s3", region)
+        found: list[tuple[str, str, float, dict, str]] = []   # check, title, cost, evidence, recommendation
+        try:
+            c.get_bucket_lifecycle_configuration(Bucket=name)
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") != "NoSuchLifecycleConfiguration":
+                raise
+            size = self._bucket_standard_bytes(name, region)
+            found.append((
+                "s3_no_lifecycle",
+                "Bucket has no lifecycle rules" + (f" ({size / 1024**3:.1f} GiB in Standard)" if size else ""),
+                aws_s3_storage_monthly(size or 0),
+                {"standard_storage_bytes": size, "basis": "current S3 Standard storage cost of the bucket"},
+                "Add rules to move cold data to cheaper tiers or expire it: aws s3api "
+                f"put-bucket-lifecycle-configuration --bucket {name} --lifecycle-configuration file://rules.json"))
+        stale, part_bytes = self._stale_multipart(c, name)
+        if stale:
+            found.append((
+                "s3_incomplete_multipart",
+                f"{len(stale)} incomplete multipart upload(s) older than {MULTIPART_MIN_AGE_DAYS} days "
+                f"({part_bytes / 1024**3:.2f} GiB of parts)",
+                aws_s3_storage_monthly(part_bytes),
+                {"uploads": len(stale), "part_bytes": part_bytes, "oldest_days": max(a for a, _ in stale),
+                 "sample_keys": [k for _, k in stale[:3]]},
+                "Add a lifecycle rule with AbortIncompleteMultipartUpload (DaysAfterInitiation: 7), or abort them: "
+                f"aws s3api abort-multipart-upload --bucket {name} --key <key> --upload-id <id>"))
+        if not found:
+            return []
+        tags = self._bucket_tags(c, name)
+        return [self._f(region, category=Category.SAVINGS, check=chk, resource_type="s3_bucket", resource_id=name,
+                        title=title, severity=Severity.LOW, est_monthly_cost_usd=cost,
+                        evidence={"region": region, **ev}, recommendation=rec, tags=tags)
+                for chk, title, cost, ev, rec in found]
+
+    def _bucket_standard_bytes(self, name: str, region: str) -> int | None:
+        pts = self._client("cloudwatch", region).get_metric_statistics(
+            Namespace="AWS/S3", MetricName="BucketSizeBytes", StartTime=self.now - timedelta(days=3),
+            EndTime=self.now, Period=86400, Statistics=["Maximum"],
+            Dimensions=[{"Name": "BucketName", "Value": name},
+                        {"Name": "StorageType", "Value": "StandardStorage"}]).get("Datapoints", [])
+        return int(max(p["Maximum"] for p in pts)) if pts else None
+
+    def _stale_multipart(self, c, name: str) -> tuple[list[tuple[int, str]], int]:
+        """(age in days, key) of uploads older than MULTIPART_MIN_AGE_DAYS, and the bytes their parts hold."""
+        stale: list[tuple[int, str, str]] = []
+        for page in c.get_paginator("list_multipart_uploads").paginate(Bucket=name):
+            for u in page.get("Uploads", []):
+                age = _age_days(u.get("Initiated"), self.now)
+                if age >= MULTIPART_MIN_AGE_DAYS:
+                    stale.append((int(age), u["Key"], u["UploadId"]))
+        total = 0
+        for _, key, upload_id in stale[:MULTIPART_MAX_UPLOADS]:
+            for page in c.get_paginator("list_parts").paginate(Bucket=name, Key=key, UploadId=upload_id):
+                total += sum(p.get("Size", 0) for p in page.get("Parts", []))
+        return [(a, k) for a, k, _ in stale], total
+
+    @staticmethod
+    def _bucket_tags(c, name: str) -> dict[str, str]:
+        try:
+            return _tags(c.get_bucket_tagging(Bucket=name).get("TagSet"))
+        except Exception:  # noqa: BLE001  no tags (NoSuchTagSet) or not allowed: tags only feed ignore/owner rules
+            return {}
+
 
     # -- ownership -------------------------------------------------------------
     def list_resources(self) -> list[Finding]:

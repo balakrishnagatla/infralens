@@ -43,7 +43,7 @@ structured, read-only eyes, with one standard that works on every cloud and with
 
 | | AWS | Azure (beta) | Kubernetes |
 |---|---|---|---|
-| 💰 **Cost savings** | Idle EC2 and RDS, unattached EBS, unused Elastic IPs, old snapshots, long-stopped instances | Unattached disks, stopped-but-billing VMs, unused public IPs | Unmounted volume claims, Released volumes, LoadBalancers with no ready backends |
+| 💰 **Cost savings** | Idle EC2 and RDS, unattached EBS, unused Elastic IPs, old snapshots, long-stopped instances, plus the top cost drivers (idle NAT gateways and load balancers, gp2 volumes cheaper as gp3, log groups with no retention, S3 buckets without lifecycle rules or with leftover multipart uploads) | Unattached disks, stopped-but-billing VMs, unused public IPs | Unmounted volume claims, Released volumes, LoadBalancers with no ready backends |
 | 🛡️ **Reliability alerts** | Firing alarms, log error spikes vs. baseline | Fired alerts | CrashLoopBackOff, OOMKilled, pods stuck Pending, NotReady nodes |
 | 🔎 **"What changed?"** | CloudTrail write events | Activity Log | Deployment rollouts |
 | 🏷️ **Ownership gaps** | Missing `owner` / `team` / `env` tags | | Missing labels on workloads |
@@ -234,6 +234,37 @@ so, or it carries the `ai-generated` label. A maintainer can accept blocking fin
 `agent-guard-approved` label. Locally: `tofu show -json plan.out > plan.json && infralens guard --plan plan.json`.
 Full docs: [infralens-agent-guard](https://github.com/balakrishnagatla/infralens-agent-guard).
 
+## Top AWS cost drivers
+
+Six checks for the line items that usually dominate an AWS bill. All read-only, all part of `find_cost_savings`
+and `scan` (so multi-account scans and per-agent account rules apply), each with an estimated monthly cost at
+list price and the numbers behind it in `evidence`.
+
+| Check | What it finds | Estimate |
+| --- | --- | --- |
+| `idle_nat_gateway` | Available NAT gateway that moved under 1 MB (`BytesOutToDestination` + `BytesInFromSource`) over the lookback (default 7 days) | Hourly charge x 730 |
+| `idle_load_balancer` | ALB with about 0 `RequestCount`, NLB with about 0 `NewFlowCount`, or any ALB/NLB whose target groups have no healthy target | Hourly charge x 730 |
+| `gp2_to_gp3` | In-use gp2 volume (**approved fix available**; unattached ones are counted once, by `unattached_volume`) | Size x ($0.10 - $0.08), less gp3 IOPS needed above the 3,000 included |
+| `log_group_no_retention` | CloudWatch log group that keeps logs forever, biggest `storedBytes` first | Stored GiB x $0.03 |
+| `s3_no_lifecycle` | Bucket with no lifecycle configuration | Its S3 Standard storage cost (from `BucketSizeBytes`) |
+| `s3_incomplete_multipart` | Incomplete multipart uploads older than 7 days | Their part bytes x $0.023 |
+
+- **S3 is scanned once per account**, not per region; each bucket is checked in its own region. A bucket that cannot
+  be read is skipped and named in the scan's errors.
+- **A new NAT gateway or load balancer with no metrics yet** is not called idle until it is older than the lookback.
+- **An error in one check** (AccessDenied, throttling) is reported in the scan's errors as `<check> (<region>): <reason>`
+  and the other checks still run; stored findings of a partly scanned account are not marked resolved.
+- **gp2 to gp3** is the one with an [approved fix](#approved-fixes-off-by-default). gp3 includes 3,000 IOPS; a gp2
+  volume over 1,000 GiB earns more, so the fix (and the estimate) keeps its IOPS. Throughput above gp3's 125 MB/s
+  is not provisioned: check big, busy volumes before approving.
+- **IAM:** the [aws-readonly-role](https://github.com/balakrishnagatla/infralens-modules/tree/main/modules/aws-readonly-role)
+  module now includes `ec2:DescribeNatGateways`, `elasticloadbalancing:Describe*` (load balancers, target groups,
+  target health, tags), `s3:GetLifecycleConfiguration`, `s3:ListBucketMultipartUploads`,
+  `s3:ListMultipartUploadParts`, `s3:GetBucketTagging` and the S3 bucket list and location reads. Apply the new
+  module version before upgrading, or the new checks report AccessDenied (the rest of the scan is unaffected).
+- Moving a gp2 volume to gp3 needs `ec2:ModifyVolume` in the `aws-remediation-role` module (`allow_modify_volume`,
+  on by default).
+
 ## Real costs (Cost Explorer)
 
 By default every dollar figure is a list-price estimate. Turn on Cost Explorer to see what AWS actually billed.
@@ -339,10 +370,11 @@ finding; nothing changes until **a person approves it**.
 | Unassociated Elastic IP | Release it |
 | Unattached EBS volume | Snapshot it, then delete it |
 | Idle EC2 instance | Stop it (it can be started again) |
+| gp2 EBS volume | Change it to gp3 (online, no detach, no downtime; keeps the IOPS it had) |
 
 1. Create the separate write role with the
    [`aws-remediation-role`](https://github.com/balakrishnagatla/infralens-modules/tree/main/modules/aws-remediation-role)
-   module: three EC2 actions only, and never on resources tagged `infralens-protect = true`.
+   module: four EC2 actions only, and never on resources tagged `infralens-protect = true`.
 2. Where infralens runs: `INFRALENS_FIXES=1`, `INFRALENS_FIX_ROLE_ARN=<role>` (and `INFRALENS_FIX_EXTERNAL_ID`).
 3. The agent calls `propose_fix`. A person approves with `infralens fixes approve <id>`, or in Slack:
    set `SLACK_WEBHOOK_URL`, point a Slack app's Interactivity URL at `https://<host>/slack/actions`, and set
@@ -563,6 +595,7 @@ pip install -e ".[aws,k8s,dev]" && pytest -q && ruff check src tests demo
 - [ ] Automation-level metadata per tool
 - [ ] **v1.0 AWS complete**: real costs, multi-account, top cost drivers, proof file, scale tests ([plan](docs/ROADMAP-v1.md))
 - [x] Multi-account AWS: assume a read-only role per account via Organizations (v0.11, real-Organization test pending)
+- [x] Top AWS cost drivers: idle NAT gateways and load balancers, gp2 to gp3 (with approved fix), log retention, S3 lifecycle and multipart (v0.12)
 - [ ] Actual costs from Cost Explorer / Azure Cost Management alongside list-price estimates
 - [ ] GCP provider · Kubernetes idle workloads from metrics-server
 

@@ -24,6 +24,7 @@ from datetime import timedelta
 from typing import Any
 
 from .models import utcnow
+from .providers.pricing import gp2_baseline_iops, gp3_extra_iops
 from .safety import write_audit
 from .store import default_db
 
@@ -35,6 +36,7 @@ CATALOG: dict[str, tuple[str, str]] = {
     "unassociated_ip": ("release_ip", "Release the unused Elastic IP {rid}"),
     "unattached_volume": ("snapshot_and_delete_volume", "Snapshot, then delete the unattached volume {rid}"),
     "idle_instance": ("stop_instance", "Stop the idle instance {rid} (it can be started again)"),
+    "gp2_to_gp3": ("gp2_to_gp3", "Change the gp2 volume {rid} to gp3 (online, no detach, can be changed back)"),
 }
 
 SCHEMA = """
@@ -223,6 +225,19 @@ def aws_executor(session=None) -> Callable[[dict[str, Any]], dict[str, Any]]:
                 raise FixError(f"Tagged {PROTECT_TAG}=true; not stopping it.")
             ec2.stop_instances(InstanceIds=[rid])
             return {"stopped": rid}
+        if action == "gp2_to_gp3":
+            v = ec2.describe_volumes(VolumeIds=[rid])["Volumes"][0]
+            if v.get("VolumeType") != "gp2":
+                raise FixError(f"The volume is {v.get('VolumeType')} now, not gp2; not changing it.")
+            if v.get("State") not in ("in-use", "available"):
+                raise FixError(f"The volume is {v.get('State')} now; not changing it.")
+            if _protected(v.get("Tags")):
+                raise FixError(f"Tagged {PROTECT_TAG}=true; not changing it.")
+            # Keep the IOPS the volume earned as gp2 (3 per GiB); gp3 includes 3,000, so only big volumes need extra.
+            iops = gp2_baseline_iops(v["Size"])
+            kw: dict[str, Any] = {"Iops": iops} if gp3_extra_iops(v["Size"]) else {}
+            ec2.modify_volume(VolumeId=rid, VolumeType="gp3", **kw)
+            return {"modified": rid, "from": "gp2", "to": "gp3", "size_gb": v["Size"], **kw}
         raise FixError(f"Unknown action {action}.")
 
     return run
