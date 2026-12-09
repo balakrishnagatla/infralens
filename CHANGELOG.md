@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- **Tools agents can use correctly.** Every tool parameter now has a description and limits (`hours` 1-720,
+  `minutes` 1-1440, `min_monthly_usd` >= 0, non-empty ids and reasons), choice sets for `list_findings` and
+  `list_fixes` status and `list_findings` category, and examples. Tool names and parameter names are unchanged
+  - Every tool has a human-readable title and a description in one shape: what it does, when to use it, what it
+    returns, side effects, and the natural next tool
+  - Annotations: tools that only read infralens's own store or local files are marked as not reaching an open
+    world; `propose_fix` is marked as not idempotent
+  - `what_changed` now accepts up to 720 hours (was silently capped at 168)
+- Tests: schema quality checks for all 16 tools, and end-to-end tests that start a real `infralens serve`
+  (stdio and HTTP) and call every tool with the MCP SDK client
+- README: tool table, and a section mapping infralens to the CNCF draft levels of service reliability automation
+
 ## 0.8.0 (2026-12-08)
 
 - **Ops context for agents.** `service_context`, `list_services` and `who_owns` (MCP tools) and
