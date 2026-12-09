@@ -1,0 +1,57 @@
+# infralens v1.0: AWS complete
+
+Goal: one cloud done end to end, so a real team can adopt infralens on AWS without caveats.
+After v1.0, the same checklist is repeated for Azure, then Kubernetes. No new clouds before v1.0.
+
+**Done means:** a team with many AWS accounts installs infralens in 15 minutes, sees cost savings
+in billed dollars (not only list-price estimates), can approve fixes safely, and can hand its security
+reviewer a proof file. Verified at scale in CI and on at least one real user account.
+
+## Releases and checklist
+
+### v0.10 Real costs (Cost Explorer)
+- [ ] `aws-readonly-role` module: optional `allow_cost_explorer` (ce:GetCostAndUsage, ce:GetCostAndUsageWithResources, ce:GetDimensionValues)
+- [ ] Daily billed cost per service and account, cached (Cost Explorer charges per API request, so fetch once a day, never per tool call)
+- [ ] Resource-level billed cost when the account has resource-level data enabled; otherwise service-level, clearly labelled
+- [ ] Findings show "estimated" vs "billed" and the savings report uses billed dollars where available
+- [ ] Tests: moto/stubbed Cost Explorer responses, cache behaviour, e2e MCP call returns billed fields
+
+### v0.11 Multi-account (AWS Organizations)
+- [ ] `aws-readonly-role` deployable to every account (OpenTofu, StackSets-style example)
+- [ ] Discover accounts via Organizations, assume the read-only role per account, scan in parallel with rate limits
+- [ ] Every finding carries account id and name; per-agent policies can allow or deny accounts
+- [ ] A failed account is reported, never fails the whole scan
+- [ ] Tests: 10 simulated accounts in CI, one denied role, throttling retries
+
+### v0.12 Top AWS cost drivers
+- [ ] Idle NAT gateways (bytes processed), idle ALB/NLB (requests, healthy targets)
+- [ ] gp2 volumes that would be cheaper as gp3
+- [ ] CloudWatch log groups with no retention, by stored bytes
+- [ ] S3 buckets without lifecycle rules and incomplete multipart uploads
+- [ ] Approved fix: gp2 to gp3 (non-destructive) through the remediation role
+- [ ] Tests: each check with seeded resources; read-only proof gate still passes
+
+### v0.13 Proof file (`infralens prove`)
+- [ ] One file (JSON + readable HTML) a team can give its security reviewer:
+      every AWS API call a scan made (all reads), CloudTrail check result, audit-log chain verification,
+      per-agent policies in force, infralens version and role ARNs
+- [ ] Integrity: SHA-256 manifest; optional keyless signature (cosign)
+- [ ] Tests: generated against the simulated account; tampering is detected
+
+### v0.14 Scale and output schemas
+- [ ] Simulated organisation in CI: 10 accounts x 3 regions x ~5,000 resources
+- [ ] Budgets enforced in CI: full scan time, API calls, memory
+- [ ] Output schemas for all MCP tools (agents know exactly what each tool returns), with a short example each
+- [ ] e2e MCP tests validate every tool response against its schema
+
+### v1.0 Quickstart and release
+- [ ] 15-minute quickstart: deploy the role(s), scan, see billed savings, generate the proof file
+- [ ] Tried end to end by at least one real user on a real AWS account; issues fixed
+- [ ] Docs, CHANGELOG and release notes; announce (talk, LinkedIn, CNCF Slack)
+
+## Who does what
+- **Claude (Sonnet builds, Opus plans):** code, tests, CI, docs, releases for every item above.
+- **Bala:** find 3-5 real users and run the feedback round; approve the release publish clicks;
+  one real-account test session for v0.10 and v0.11 (Cost Explorer and multiple accounts need a real organisation).
+
+Azure and Kubernetes stay as they are (Azure beta) until v1.0 ships.
