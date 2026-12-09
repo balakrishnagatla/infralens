@@ -107,6 +107,33 @@ def test_aws_savings_detection(aws):
     assert not r.errors, r.errors
 
 
+def test_metrics_are_batched_and_a_role_without_get_metric_data_still_works(aws):
+    """CloudWatch is read with batched GetMetricData (not one call per resource); a read-only role deployed before
+    v0.14 lacks that action, so an AccessDenied falls back to GetMetricStatistics and the findings are the same."""
+    from botocore.exceptions import ClientError
+
+    from infralens.readonly_proof import record_calls
+
+    ids = seed(aws)
+    calls = record_calls(aws)
+    base, _ = make_engine(aws)
+    expected = {(f.check, f.resource_id) for f in base.scan(categories=("savings",)).savings}
+    ops = [op for svc, op in calls if svc == "cloudwatch"]
+    assert "GetMetricData" in ops and "GetMetricStatistics" not in ops
+    assert ops.count("GetMetricData") <= 4, "one batched call per check, not one per instance or database"
+
+    def deny(**_kw):
+        raise ClientError({"Error": {"Code": "AccessDenied", "Message": "not authorized"}}, "GetMetricData")
+
+    aws._session.register("provide-client-params.cloudwatch.GetMetricData", deny)
+    calls.clear()
+    e, _ = make_engine(aws)
+    r = e.scan(categories=("savings",))
+    assert {(f.check, f.resource_id) for f in r.savings} == expected and not r.errors, r.errors
+    assert ids["idle"] in {f.resource_id for f in r.savings if f.check == "idle_instance"}
+    assert "GetMetricStatistics" in [op for svc, op in calls if svc == "cloudwatch"]
+
+
 def test_aws_incidents_alarm_and_log_spike(aws):
     seed(aws)
     e, _ = make_engine(aws)

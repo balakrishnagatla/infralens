@@ -45,10 +45,10 @@ everywhere: GitHub release, PyPI, container image, MCP Registry and Glama. Exter
 - [x] Tests: generated against the simulated account; tampering is detected
 
 ### v0.14 Scale and output schemas
-- [ ] Simulated organisation in CI: 10 accounts x 3 regions x a few hundred resources per account (enough to show it scales; CI stays fast)
-- [ ] Budgets enforced in CI: full scan time, API calls, memory
-- [ ] Output schemas for all MCP tools (agents know exactly what each tool returns), with a short example each
-- [ ] e2e MCP tests validate every tool response against its schema
+- [x] Simulated organisation in CI: 10 accounts x 3 regions x a few hundred resources per account (enough to show it scales; CI stays fast)
+- [x] Budgets enforced in CI: full scan time, API calls, memory
+- [x] Output schemas for all MCP tools (agents know exactly what each tool returns), with a short example each
+- [x] e2e MCP tests validate every tool response against its schema
 
 ### v1.0 Quickstart and release
 - [ ] 15-minute quickstart: deploy the role(s), scan, see billed savings, generate the proof file

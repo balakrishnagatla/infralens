@@ -23,6 +23,19 @@ jobs:
       - run: ruff check src tests demo
       - run: pytest -q
 
+  scale:
+    # 10 accounts x 3 regions x a few hundred resources (moto): enforces wall-time, API-call and memory budgets.
+    # Its own job on one Python version, so the test matrix above stays fast (the marker is skipped there).
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[aws,dev]"
+      - run: pytest -q -s -m scale tests/test_scale.py
+
   security:
     runs-on: ubuntu-latest
     steps:

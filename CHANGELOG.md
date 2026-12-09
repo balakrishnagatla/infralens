@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- **Output schemas for every tool and a scale test (v0.14).** All 17 MCP tools now return a typed model
+  (`src/infralens/schemas.py`), so the server advertises an `outputSchema` for each and every call returns
+  `structuredContent` next to the same JSON as text. Nothing was renamed or dropped: fields are the ones agents already
+  got, all optional at the top level because a tool can answer `{"error": "..."}` instead, and unknown keys pass
+  through. Each model has a docstring, field descriptions and an example; [docs/TOOLS.md](docs/TOOLS.md) is generated
+  from them (`python scripts/gen_tools_doc.py`, and a test fails when it is stale)
+  - e2e tests call every tool over stdio and validate each response against its advertised `outputSchema`
+    (`jsonschema` joins the `dev` extras); the HTTP test checks the schemas and a few calls too
+  - Scale test (`pytest -m scale`, its own CI job): a simulated Organization of 10 accounts x 3 regions and about
+    3,800 resources, with budgets for scan time, AWS API calls and peak memory, and a check that API calls do not
+    grow with the number of resources. The normal `pytest` run skips it
+  - **Fixed, found by the scale test:** CloudWatch was read with one `GetMetricStatistics` call per instance, database,
+    NAT gateway and load balancer. It is now batched into `GetMetricData` calls (500 queries each), so a scan's API
+    calls no longer grow with the number of resources. Stopped instances' disks are described in one call, and RDS
+    instances are paged. A read-only role without `cloudwatch:GetMetricData` (deployed before v0.14) still works: on
+    AccessDenied infralens falls back to the old per-resource calls; add the action to the role to get the batching
+  - **Fixed, found by the scale test:** every member account's session kept its own copy of the AWS service models, so
+    memory grew by about 30 MB per account (10 accounts: 303 MB at peak). Member sessions now share one loader (43 MB)
 - **Proof file for your security reviewer (v0.13).** `infralens prove [--out DIR] [--hours N] [--no-scan]
   [--no-cloudtrail] [--json]` runs a full scan (current policy, multi-account included) with a recorder on every AWS
   session, assumed-role sessions too, and writes `proof.json`, a self-contained `proof.html` and a

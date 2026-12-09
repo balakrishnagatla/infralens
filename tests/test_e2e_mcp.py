@@ -10,6 +10,7 @@ from pathlib import Path
 
 import anyio
 import httpx2 as httpx
+import jsonschema
 import pytest
 from mcp.client.client import Client
 from mcp.client.stdio import StdioServerParameters
@@ -35,6 +36,17 @@ def _data(result):
     if getattr(result, "structured_content", None):
         return result.structured_content
     return json.loads(result.content[0].text)
+
+
+def _validated(result, tool):
+    """The call returned structuredContent that validates against the tool's advertised outputSchema, and the
+    text content carries the same JSON."""
+    assert tool.output_schema, f"{tool.name} advertises no outputSchema"
+    assert result.structured_content is not None, f"{tool.name} returned no structuredContent"
+    jsonschema.Draft202012Validator(tool.output_schema).validate(result.structured_content)
+    if result.content and not result.is_error:
+        assert json.loads(result.content[0].text) == result.structured_content, f"{tool.name}: text != structured"
+    return result.structured_content
 
 
 def _free_port():
@@ -63,8 +75,15 @@ def test_stdio_every_tool(tmp_path):
                     for pname, schema in t.input_schema.get("properties", {}).items():
                         assert schema.get("description"), f"{t.name}.{pname}"
 
+                by_name = {t.name: t for t in tools}
+                assert all(t.output_schema and t.output_schema.get("type") == "object" for t in tools)
+                called: set[str] = set()
+
                 async def call(name, args=None):
-                    return _data(await c.call_tool(name, args or {}))
+                    result = await c.call_tool(name, args or {})
+                    assert not result.is_error, result
+                    called.add(name)
+                    return _validated(result, by_name[name])
 
                 scan = await call("scan")
                 assert scan["summary"]["discoveries"] > 0
@@ -139,6 +158,7 @@ def test_stdio_every_tool(tmp_path):
                 except Exception as exc:  # noqa: BLE001 - SDK may raise instead
                     assert "hours" in str(exc) or "validation" in str(exc).lower()
                 assert (await call("savings_report"))  # server still alive afterwards
+                assert called == set(by_name), f"tools never called: {set(by_name) - called}"
 
     anyio.run(go)
     audit = (tmp_path / "e2e-audit.jsonl").read_text()
@@ -170,8 +190,13 @@ def test_http_scan(tmp_path):
                 async with httpx.AsyncClient(headers={"Authorization": "Bearer e2e-token"}) as hc:
                     async with Client(streamable_http_client(f"{base}/mcp", http_client=hc)) as c:
                         assert c.server_info.name == "infralens"
-                        assert len((await c.list_tools()).tools) == 17
-                        data = _data(await c.call_tool("scan", {}))
+                        tools = (await c.list_tools()).tools
+                        assert len(tools) == 17 and all(t.output_schema for t in tools)
+                        by_name = {t.name: t for t in tools}
+                        for name, args in [("scan", {}), ("find_cost_savings", {}), ("list_findings", {}),
+                                           ("list_providers", {}), ("who_owns", {"resource_id": "nope"})]:
+                            data = _validated(await c.call_tool(name, args), by_name[name])
+                        data = _validated(await c.call_tool("scan", {}), by_name["scan"])
                         assert data["summary"]["discoveries"] > 0
 
         anyio.run(go)
