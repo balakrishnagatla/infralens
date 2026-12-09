@@ -52,7 +52,13 @@ everywhere: GitHub release, PyPI, container image, MCP Registry and Glama. Exter
 
 ### v1.0 Quickstart and release
 - [x] 15-minute quickstart: deploy the role(s), scan, see billed savings, generate the proof file
-- [ ] Tried end to end on the maintainer's own AWS account (single account and Organization); issues fixed
+- [x] Tried end to end on the maintainer's own AWS account, single account (Dec 9, CloudShell, us-east-2): role deployed
+      with OpenTofu, scan, billed costs (1 real Cost Explorer request, then served from cache), `prove` PASS
+      (33 calls, all reads, 0 CloudTrail writes), `--verify` caught a tampered file, `s3_no_lifecycle` fired on a real
+      bucket, everything destroyed afterwards. Fixed: the role modules failed on OpenTofu 1.6-1.8 with a sensitive
+      `external_id` (infralens-modules#12); CloudShell profile note added to the quickstart
+- [ ] Organization on a real account: not possible without member accounts (closed accounts stay suspended 90 days);
+      covered by the 10-account simulated organisation in CI
 - [ ] Docs, CHANGELOG and release notes; announce (talk, LinkedIn, CNCF Slack)
 
 ## After v1.0

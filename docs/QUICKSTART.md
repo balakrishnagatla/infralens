@@ -99,6 +99,10 @@ source_profile = default
 external_id = <the value of TF_VAR_external_id>
 ```
 
+In **AWS CloudShell** there is no `default` profile; the shell's own credentials come from the container. Use
+`credential_source = EcsContainer` instead of `source_profile = default`. CloudShell also starts with only 1 GB in
+your home folder, so install infralens and OpenTofu under `/tmp`.
+
 Then:
 
 ```bash
