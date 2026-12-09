@@ -16,7 +16,11 @@ from .pricing import aws_ebs_monthly, aws_ec2_monthly, aws_rds_monthly
 
 
 class MockProvider(Provider):
+    """Two mock accounts, so demos and tests exercise the multi-account fields (account_name, per-account costs)."""
+
     name = "mock"
+    ACCOUNT_NAMES = {"acme-prod": "Acme Production", "acme-data": "Acme Data Platform"}
+    DATA_ACCOUNT = "acme-data"
 
     def __init__(self, policy, now: datetime | None = None):
         super().__init__(policy)
@@ -27,6 +31,7 @@ class MockProvider(Provider):
     def _f(self, **kw) -> Finding:
         kw.setdefault("cloud", "mock")
         kw.setdefault("account", self.account)
+        kw.setdefault("account_name", self.ACCOUNT_NAMES.get(kw["account"]))
         kw.setdefault("region", self.region)
         return Finding(**kw)
 
@@ -49,8 +54,8 @@ class MockProvider(Provider):
                               "name": "ml-experiment-box"},
                     recommendation="Stop it, or right-size to t3.large (saves ~$220/mo).",
                     tags={"Name": "ml-experiment-box", "team": "ml", "env": "dev", "owner": "sam"}),
-            self._f(category=Category.SAVINGS, check="idle_database", resource_type="database",
-                    resource_id="db-staging-orders-old", severity=Severity.HIGH,
+            self._f(account=self.DATA_ACCOUNT, category=Category.SAVINGS, check="idle_database",
+                    resource_type="database", resource_id="db-staging-orders-old", severity=Severity.HIGH,
                     title="RDS db.m5.large with 0 connections for 7 days",
                     est_monthly_cost_usd=aws_rds_monthly("db.m5.large", 200),
                     evidence={"instance_class": "db.m5.large", "max_connections_7d": 0, "storage_gb": 200},
@@ -62,8 +67,8 @@ class MockProvider(Provider):
                     est_monthly_cost_usd=3.65, evidence={"public_ip": "3.91.24.17"},
                     recommendation="Release: aws ec2 release-address --allocation-id eipalloc-0123456789abc0004",
                     tags={}),
-            self._f(category=Category.SAVINGS, check="old_snapshot", resource_type="snapshot",
-                    resource_id="snap-0aa11bb22cc330005", severity=Severity.LOW,
+            self._f(account=self.DATA_ACCOUNT, category=Category.SAVINGS, check="old_snapshot",
+                    resource_type="snapshot", resource_id="snap-0aa11bb22cc330005", severity=Severity.LOW,
                     title="1 TiB snapshot is 412 days old",
                     est_monthly_cost_usd=round(1024 * 0.05, 2),
                     evidence={"size_gb": 1024, "age_days": 412, "description": "pre-migration-backup"},
@@ -82,27 +87,40 @@ class MockProvider(Provider):
         "EC2 - Other": 962.80, "Amazon Simple Storage Service": 641.30, "Amazon Elastic Container Service": 512.00,
         "AWSELB": 233.70, "Amazon CloudWatch": 187.45, "Amazon Virtual Private Cloud": 142.60,
         "AWS Lambda": 64.20, "Amazon DynamoDB": 58.90, "Tax": 0.0}
+    MOCK_DATA_MONTHLY = {  # the second mock account (data platform), 30-day billed USD per service
+        "Amazon Relational Database Service": 1120.60, "Amazon Simple Storage Service": 893.25,
+        "EC2 - Other": 214.30, "Amazon Elastic Compute Cloud - Compute": 402.15}
     MOCK_RESOURCE_MONTHLY = {  # billed 30-day cost of the mock findings' resources
         "vol-0a1b2c3d4e5f60001": 52.10, "i-0f9e8d7c6b5a40002": 281.63, "db-staging-orders-old": 168.40,
         "eipalloc-0123456789abc0004": 3.72}
+    MOCK_DATA_RESOURCES = {"db-staging-orders-old"}
 
     def cost_explorer_enabled(self) -> bool:
         return True
 
     def billed_costs(self, store=None, refresh: bool = False, services=None, fetch: bool = True) -> list[dict]:
-        daily = []
-        for d in range(30):
-            day = (self.now - timedelta(days=29 - d)).date()
-            wobble = 1 + 0.06 * (((d * 7) % 5) - 2) / 2          # deterministic, weekday-ish variation
-            for svc, month in self.MOCK_MONTHLY.items():
-                if month:
-                    daily.append({"date": day.isoformat(), "service": svc, "usd": round(month / 30 * wobble, 4)})
-        return [{"cloud": "mock", "account": self.account, "source": "AWS Cost Explorer", "mock": True,
-                 "fetched_at": self.now.isoformat(), "currency": "USD",
-                 "start": (self.now - timedelta(days=29)).date().isoformat(), "end": self.now.date().isoformat(),
-                 "daily": daily, "resource_monthly_usd": dict(self.MOCK_RESOURCE_MONTHLY),
-                 "resource_fetched_at": self.now.isoformat(),
-                 "notes": ["Mock data: not a real bill."]}]
+        def record(account: str, monthly: dict[str, float], resources: dict[str, float]) -> dict:
+            daily = []
+            for d in range(30):
+                day = (self.now - timedelta(days=29 - d)).date()
+                wobble = 1 + 0.06 * (((d * 7) % 5) - 2) / 2          # deterministic, weekday-ish variation
+                for svc, month in monthly.items():
+                    if month:
+                        daily.append({"date": day.isoformat(), "service": svc, "usd": round(month / 30 * wobble, 4)})
+            return {"cloud": "mock", "account": account, "account_name": self.ACCOUNT_NAMES.get(account),
+                    "source": "AWS Cost Explorer", "mock": True,
+                    "fetched_at": self.now.isoformat(), "currency": "USD",
+                    "start": (self.now - timedelta(days=29)).date().isoformat(), "end": self.now.date().isoformat(),
+                    "daily": daily, "resource_monthly_usd": resources,
+                    "resource_fetched_at": self.now.isoformat(),
+                    "notes": ["Mock data: not a real bill."]}
+
+        data_res = {k: v for k, v in self.MOCK_RESOURCE_MONTHLY.items() if k in self.MOCK_DATA_RESOURCES}
+        prod_res = {k: v for k, v in self.MOCK_RESOURCE_MONTHLY.items() if k not in self.MOCK_DATA_RESOURCES}
+        out = [record(self.account, self.MOCK_MONTHLY, prod_res)]
+        if self.account == "acme-prod":
+            out.append(record(self.DATA_ACCOUNT, self.MOCK_DATA_MONTHLY, data_res))
+        return out
 
     def cached_billed_costs(self, store=None) -> list[dict]:
         return self.billed_costs()
@@ -139,8 +157,8 @@ class MockProvider(Provider):
 
     def recent_changes(self, since: datetime) -> list[Change]:
         changes = [
-            Change(cloud="mock", account=self.account, region=self.region,
-                   at=self.now - timedelta(minutes=42), actor="role/github-actions-deployer",
+            Change(cloud="mock", account=self.account, account_name=self.ACCOUNT_NAMES.get(self.account),
+                   region=self.region, at=self.now - timedelta(minutes=42), actor="role/github-actions-deployer",
                    action="UpdateService", resource="ecs/prod/payment-api (task def :148 -> :149)",
                    source="cloudtrail"),
             Change(cloud="mock", account=self.account, region=self.region,

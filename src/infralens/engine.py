@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, timedelta
 
 from . import costs
@@ -57,7 +58,8 @@ class Engine:
             if not missing:
                 continue
             out.append(Finding(
-                cloud=r.cloud, account=r.account, region=r.region, category=Category.OWNERSHIP,
+                cloud=r.cloud, account=r.account, account_name=r.account_name, region=r.region,
+                category=Category.OWNERSHIP,
                 check="missing_tags", resource_type=r.resource_type, resource_id=r.resource_id,
                 title=f"{r.resource_type} {r.resource_id} is missing tags: {', '.join(missing)}",
                 severity=Severity.LOW, evidence={"missing": missing, "present": sorted(r.tags)},
@@ -78,9 +80,11 @@ class Engine:
             pass
 
     def cost_report(self, days: int = 30, providers: list[str] | None = None, refresh: bool = False,
-                    fetch: bool = False) -> dict:
-        """Billed cost per service. `fetch=False` (MCP tools) reads only what is cached; `fetch=True` (CLI)
-        also fetches when the cache is older than 24 h; `refresh` forces a fetch."""
+                    fetch: bool = False, group_by: str = "service",
+                    account_ok: Callable[[str], bool] | None = None) -> dict:
+        """Billed cost per service (or per account with group_by="account"). `fetch=False` (MCP tools) reads only
+        what is cached; `fetch=True` (CLI) also fetches when the cache is older than 24 h; `refresh` forces a
+        fetch. `account_ok` hides accounts an agent rule does not allow."""
         records: list[dict] = []
         disabled: list[str] = []
         not_fetched: list[str] = []
@@ -101,7 +105,9 @@ class Engine:
                     not_fetched.append(name)
             except Exception:  # noqa: BLE001
                 not_fetched.append(name)
-        return costs.report(records, disabled, not_fetched, days, utcnow())
+        if account_ok is not None:
+            records = [r for r in records if account_ok(r.get("account"))]
+        return costs.report(records, disabled, not_fetched, days, utcnow(), group_by)
 
     # -- correlation ---------------------------------------------------------
     def _correlate(self, incidents: list[Finding], changes: list[Change]) -> None:
@@ -144,7 +150,9 @@ class Engine:
         changes: list[Change] = []
         errors: list[str] = []
         since = started - timedelta(hours=self.policy.incidents.change_lookback_hours)
+        failed_accounts: set[tuple[str, str]] = set()
         for name in names:
+            prov = None
             try:
                 prov = self.provider(name)
                 if "savings" in categories:
@@ -163,6 +171,13 @@ class Engine:
                     findings += self._ownership(prov)
             except Exception as exc:  # noqa: BLE001  one broken cloud must not break the scan
                 errors.append(f"{name}: {_explain(name, exc)}")
+            if prov is not None:  # partial failures: an account that could not be read
+                try:
+                    errs, failed = prov.drain_errors()
+                    errors += errs
+                    failed_accounts |= {(name, a) for a in failed}
+                except Exception:  # noqa: BLE001
+                    pass
         findings = [self._enrich(f) for f in findings if not self.policy.is_ignored(f.tags)]
         suppressed = self.store.suppressed_ids()
         findings = [f for f in findings if f.id not in suppressed]
@@ -173,7 +188,7 @@ class Engine:
         cloud_names = sorted({f.cloud for f in findings} | set(scanned))
         new_ids, resolved_ids = ([], [])
         if set(categories) == {"savings", "incident", "ownership"}:
-            new_ids, resolved_ids = self.store.reconcile(findings, cloud_names)
+            new_ids, resolved_ids = self.store.reconcile(findings, cloud_names, skip_accounts=failed_accounts)
             self.store.record_scan(len(findings), len(new_ids), len(resolved_ids),
                                    round(sum(f.est_monthly_cost_usd for f in findings
                                              if f.category == Category.SAVINGS), 2))

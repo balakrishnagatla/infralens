@@ -24,6 +24,20 @@ def test_read_operation_names():
         assert not is_read_operation(op), op
 
 
+def test_multi_account_exceptions_are_explicit_and_narrow():
+    """AssumeRole and GetCallerIdentity change nothing in an account, so they pass; only for the right service."""
+    assert is_read_operation("AssumeRole", "sts") and is_read_operation("GetCallerIdentity", "sts")
+    assert is_read_operation("ListAccounts", "organizations")
+    assert is_read_operation("DescribeOrganization", "organizations")
+    assert not is_read_operation("AssumeRole")                        # not by name alone
+    assert not is_read_operation("AssumeRole", "iam") and not is_read_operation("AssumeRoleWithSAML", "sts")
+    for op in ("CreateAccount", "InviteAccountToOrganization", "RemoveAccountFromOrganization", "CloseAccount",
+               "AttachPolicy", "DeleteOrganization"):
+        assert not is_read_operation(op, "organizations"), op
+    assert writes_in([("sts", "AssumeRole"), ("organizations", "ListAccounts"), ("organizations", "CreateAccount"),
+                      ("ec2", "DeleteVolume")]) == ["ec2:DeleteVolume", "organizations:CreateAccount"]
+
+
 def test_every_aws_call_in_a_full_scan_is_a_read(aws):  # noqa: F811
     """The CI gate: a new check that calls a write API fails here, whatever its tool description says."""
     seed(aws)  # seeding writes; record only what infralens does afterwards

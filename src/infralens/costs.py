@@ -24,6 +24,7 @@ SOURCE = "AWS Cost Explorer"
 TTL = timedelta(hours=24)     # refresh at most this often
 STALE_AFTER = timedelta(hours=48)
 SERVICE_DAYS = 30
+KIND_BY_ACCOUNT = "service_by_account"   # multi-account: one fetch, grouped by SERVICE and LINKED_ACCOUNT
 RESOURCE_DAYS = 14            # GetCostAndUsageWithResources only reaches back 14 days
 COST_PER_REQUEST_USD = 0.01
 BASIS_ESTIMATE = "list-price estimate"
@@ -115,6 +116,29 @@ def fetch_service_costs(ce: Any, now: datetime, days: int = SERVICE_DAYS) -> dic
     return {"currency": currency, "start": start.isoformat(), "end": now.date().isoformat(), "daily": daily}
 
 
+def fetch_account_costs(ce: Any, now: datetime, days: int = SERVICE_DAYS) -> dict:
+    """Billed UnblendedCost per day per SERVICE and LINKED_ACCOUNT for the last `days` days, in one paginated
+    call from the management (or delegated-admin) account."""
+    end = (now + timedelta(days=1)).date()
+    start = (now - timedelta(days=days - 1)).date()
+    results = _paged(
+        ce.get_cost_and_usage,
+        TimePeriod={"Start": start.isoformat(), "End": end.isoformat()},
+        Granularity="DAILY", Metrics=["UnblendedCost"],
+        GroupBy=[{"Type": "DIMENSION", "Key": "SERVICE"}, {"Type": "DIMENSION", "Key": "LINKED_ACCOUNT"}])
+    currency = "USD"
+    daily: list[dict] = []
+    for day in results:
+        date = day["TimePeriod"]["Start"]
+        for g in day.get("Groups", []):
+            m = g["Metrics"]["UnblendedCost"]
+            currency = m.get("Unit") or currency
+            amount = round(float(m["Amount"]), 4)
+            if amount:
+                daily.append({"date": date, "service": g["Keys"][0], "account": g["Keys"][1], "usd": amount})
+    return {"currency": currency, "start": start.isoformat(), "end": now.date().isoformat(), "daily": daily}
+
+
 def fetch_resource_costs(ce: Any, now: datetime, services: list[str], days: int = RESOURCE_DAYS) -> dict:
     """Billed cost per RESOURCE_ID over `days` days, scaled to 30 days, for the given services."""
     end = (now + timedelta(days=1)).date()
@@ -136,6 +160,12 @@ def fetch_resource_costs(ce: Any, now: datetime, services: list[str], days: int 
             "resource_monthly_usd": {r: round(v * scale, 2) for r, v in totals.items() if v}}
 
 
+def _config():
+    from botocore.config import Config
+
+    return Config(retries={"mode": "adaptive", "max_attempts": 10})
+
+
 def _code(exc: Exception) -> str:
     return str(getattr(exc, "response", {}).get("Error", {}).get("Code", type(exc).__name__))
 
@@ -148,7 +178,7 @@ def fetch(session: Any, now: datetime, services: list[str], want_service: bool, 
     rnotes: list[str] = []
     svc = res = None
     try:
-        ce = session.client("ce", region_name=REGION)
+        ce = session.client("ce", region_name=REGION, config=_config())
     except Exception as exc:  # noqa: BLE001
         return None, None, [f"Cost Explorer client could not be created: {type(exc).__name__}: {exc}"], []
     if want_service:
@@ -205,6 +235,50 @@ def load(store: Any, cloud: str, account: str, now: datetime, services: list[str
             "notes": list(s.get("notes", [])) + list(r.get("notes", []))}
 
 
+def _split_by_account(cloud: str, payload: dict, names: dict[str, str], payer: str = "unknown") -> list[dict]:
+    """One record per linked account (same shape as `load`), from a cached by-account payload."""
+    per: dict[str, list[dict]] = {}
+    for row in payload.get("daily", []):
+        per.setdefault(row["account"], []).append({k: v for k, v in row.items() if k != "account"})
+    names = {**payload.get("account_names", {}), **names}
+    if not per:  # nothing billed or the fetch failed: keep one record so its notes are shown
+        per = {payer: []}
+    return [{"cloud": cloud, "account": acct, "account_name": names.get(acct, acct), "source": SOURCE,
+             "fetched_at": payload["fetched_at"], "currency": payload.get("currency", "USD"),
+             "start": payload.get("start"), "end": payload.get("end"), "daily": rows,
+             "resource_monthly_usd": {}, "resource_fetched_at": None, "notes": list(payload.get("notes", []))}
+            for acct, rows in sorted(per.items())]
+
+
+def load_by_account(store: Any, cloud: str, payer: str, now: datetime, refresh: bool, fetch_allowed: bool,
+                    session_factory: Any, names_factory: Any) -> list[dict]:
+    """Multi-account Cost Explorer: one record per linked account, from a single fetch made with the calling
+    (management) credentials, grouped by SERVICE and LINKED_ACCOUNT. Same rules as `load`: cached with its
+    fetched_at, refreshed at most once per 24 h (or on `refresh`), failures cached and noted, never raises.
+    Resource-level data is not fetched in this mode (service-level only)."""
+    key = f"{cloud}:{payer}"
+    cached = store.cost_cache_get(key, KIND_BY_ACCOUNT)
+    if fetch_allowed and (refresh or cached is None or not is_fresh(cached["fetched_at"], now)):
+        stamp = now.isoformat()
+        notes: list[str] = []
+        data: dict | None = None
+        try:
+            ce = session_factory().client("ce", region_name=REGION, config=_config())
+            data = fetch_account_costs(ce, now)
+        except Exception as exc:  # noqa: BLE001
+            notes.append(f"Cost Explorer costs by account unavailable ({_code(exc)}): {exc}")
+        try:
+            account_names = dict(names_factory())
+        except Exception:  # noqa: BLE001
+            account_names = {}
+        cached = {**(data or {"currency": "USD", "start": None, "end": None, "daily": []}),
+                  "fetched_at": stamp, "notes": notes, "account_names": account_names}
+        store.cost_cache_put(key, KIND_BY_ACCOUNT, stamp, cached)
+    if cached is None:
+        return []
+    return _split_by_account(cloud, cached, {}, payer)
+
+
 def apply_billed(findings: list[Any], resource_monthly_usd: dict[str, float]) -> int:
     """Set billed_monthly_usd and cost_basis on findings whose resource has a billed figure. Existing
     fields (est_monthly_cost_usd, ...) are untouched. Returns how many findings got a billed figure."""
@@ -235,15 +309,18 @@ def summarize(record: dict, days: int, now: datetime) -> dict:
     total = round(sum(per.values()), 2)
     services = [{"service": s, "usd": round(v, 2), "share_percent": round(100 * v / total, 1) if total else 0.0}
                 for s, v in sorted(per.items(), key=lambda kv: -kv[1]) if round(v, 2) != 0]
-    return {"cloud": record["cloud"], "account": record["account"], "as_of": record["fetched_at"],
+    return {"cloud": record["cloud"], "account": record["account"], "account_name": record.get("account_name"),
+            "as_of": record["fetched_at"],
             "stale": is_stale(record["fetched_at"], now), "currency": record.get("currency", "USD"),
             "period": {"start": cutoff, "end": end.date().isoformat(), "days": days},
             "total": total, "services": services, "notes": record.get("notes", []),
             "mock": bool(record.get("mock"))}
 
 
-def report(records: list[dict], disabled: list[str], not_fetched: list[str], days: int, now: datetime) -> dict:
-    """Combine accounts into the `cloud_costs` answer, with provenance."""
+def report(records: list[dict], disabled: list[str], not_fetched: list[str], days: int, now: datetime,
+           group_by: str = "service") -> dict:
+    """Combine accounts into the `cloud_costs` answer, with provenance. `group_by="account"` adds `by_account`
+    (billed total per account, largest first); the per-service view is always included."""
     accounts = [summarize(r, days, now) for r in records]
     merged: dict[str, float] = {}
     for a in accounts:
@@ -251,7 +328,7 @@ def report(records: list[dict], disabled: list[str], not_fetched: list[str], day
             merged[s["service"]] = merged.get(s["service"], 0.0) + s["usd"]
     total = round(sum(merged.values()), 2)
     out: dict[str, Any] = {
-        "group_by": "service",
+        "group_by": group_by,
         "source": SOURCE + (" (mock data)" if accounts and all(a["mock"] for a in accounts) else ""),
         "as_of": min((a["as_of"] for a in accounts), default=None),
         "stale": any(a["stale"] for a in accounts) if accounts else None,
@@ -266,6 +343,11 @@ def report(records: list[dict], disabled: list[str], not_fetched: list[str], day
         "basis": "billed (AWS UnblendedCost); not a list-price estimate",
         "cost_per_api_request_usd": COST_PER_REQUEST_USD,
     }
+    if group_by == "account":
+        out["by_account"] = [{"account": a["account"], "account_name": a.get("account_name") or a["account"],
+                              "usd": a["total"],
+                              "share_percent": round(100 * a["total"] / total, 1) if total else 0.0}
+                             for a in sorted(accounts, key=lambda a: -a["total"])]
     msgs = []
     if disabled and not accounts:
         msgs.append(DISABLED_MESSAGE)

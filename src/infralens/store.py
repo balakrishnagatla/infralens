@@ -78,8 +78,12 @@ class Store:
         return conn
 
     # -- scan reconciliation -------------------------------------------------
-    def reconcile(self, findings: list[Finding], scanned_clouds: list[str]) -> tuple[list[str], list[str]]:
-        """Upsert current findings; mark vanished ones resolved. Returns (new_ids, resolved_ids)."""
+    def reconcile(self, findings: list[Finding], scanned_clouds: list[str],
+                  skip_accounts: set[tuple[str, str]] | None = None) -> tuple[list[str], list[str]]:
+        """Upsert current findings; mark vanished ones resolved. Returns (new_ids, resolved_ids).
+
+        `skip_accounts` holds (cloud, account) pairs that could not be read this scan: their findings are kept
+        as they are, not resolved, because "not seen" does not mean "gone"."""
         with self._write:
             now = utcnow().isoformat()
             current = {f.id: f for f in findings}
@@ -109,10 +113,12 @@ class Store:
             if scanned_clouds:
                 q = ",".join("?" * len(scanned_clouds))  # only "?" placeholders; values are bound below
                 rows = self.db.execute(
-                    f"SELECT id FROM findings WHERE status != ? AND cloud IN ({q})",  # nosec B608
+                    f"SELECT id, cloud, payload FROM findings WHERE status != ? AND cloud IN ({q})",  # nosec B608
                     (Status.RESOLVED.value, *scanned_clouds),
                 ).fetchall()
                 for r in rows:
+                    if skip_accounts and (r["cloud"], json.loads(r["payload"]).get("account")) in skip_accounts:
+                        continue
                     if r["id"] not in current:
                         self.db.execute(
                             "UPDATE findings SET status=?, resolved_at=? WHERE id=?",

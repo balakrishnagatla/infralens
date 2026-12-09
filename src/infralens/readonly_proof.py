@@ -28,9 +28,22 @@ from typing import Any
 # Operation name prefixes that only read. Anything else counts as a write.
 READ_PREFIXES = ("Describe", "Get", "List", "Lookup", "Filter", "Search", "BatchGet")
 
+# Multi-account scans need two calls that are not Get/List/Describe verbs but change nothing in an account:
+# sts:AssumeRole (issues short-lived credentials for the read-only role) and sts:GetCallerIdentity. Allowed by
+# name, per service, so another service's AssumeRole-like verb is still judged as a write.
+NON_MUTATING = {("sts", "AssumeRole"), ("sts", "GetCallerIdentity")}
+ORGANIZATIONS_READ_PREFIXES = ("List", "Describe")
 
-def is_read_operation(name: str) -> bool:
-    return name.startswith(READ_PREFIXES)
+
+def is_read_operation(name: str, service: str | None = None) -> bool:
+    """True for a read. With `service` (as recorded by record_calls) the non-mutating exceptions apply:
+    sts:AssumeRole, sts:GetCallerIdentity and organizations:List*/Describe*. Everything else must be a read verb."""
+    if name.startswith(READ_PREFIXES):
+        return True
+    if service is None:
+        return False
+    return (service, name) in NON_MUTATING or (
+        service == "organizations" and name.startswith(ORGANIZATIONS_READ_PREFIXES))
 
 
 def record_calls(session: Any) -> list[tuple[str, str]]:
@@ -45,7 +58,7 @@ def record_calls(session: Any) -> list[tuple[str, str]]:
 
 
 def writes_in(calls: list[tuple[str, str]]) -> list[str]:
-    return sorted({f"{svc}:{op}" for svc, op in calls if not is_read_operation(op)})
+    return sorted({f"{svc}:{op}" for svc, op in calls if not is_read_operation(op, svc)})
 
 
 def _housekeeping(source: str, name: str) -> bool:

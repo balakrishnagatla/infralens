@@ -69,6 +69,10 @@ def test_stdio_every_tool(tmp_path):
                 scan = await call("scan")
                 assert scan["summary"]["discoveries"] > 0
                 assert scan["summary"]["monthly_savings_usd"] > 0
+                # the mock reports two accounts: every finding names its account and its friendly name
+                seen = {(f["account"], f["account_name"]) for f in scan["savings"] + scan["incidents"]}
+                assert seen == {("acme-prod", "Acme Production"), ("acme-data", "Acme Data Platform")}
+                assert all(o["account"] in ("acme-prod", "acme-data") for o in scan["ownership"])
 
                 savings = await call("find_cost_savings", {"min_monthly_usd": 1})
                 assert savings["findings"] and all(f["est_monthly_cost_usd"] >= 1 for f in savings["findings"])
@@ -104,6 +108,12 @@ def test_stdio_every_tool(tmp_path):
                 assert costs["currency"] == "USD" and costs["period"]["days"] == 30
                 assert costs["source"] == "AWS Cost Explorer (mock data)"
                 assert costs["as_of"] and costs["stale"] is False and "mock" in costs["message"].lower()
+                by_acct = await call("cloud_costs", {"days": 30, "group_by": "account"})
+                assert by_acct["group_by"] == "account"
+                assert [(a["account"], a["account_name"]) for a in by_acct["by_account"]] == [
+                    ("acme-prod", "Acme Production"), ("acme-data", "Acme Data Platform")]
+                assert round(sum(a["usd"] for a in by_acct["by_account"]), 2) == by_acct["total"] == costs["total"]
+                assert abs(sum(a["share_percent"] for a in by_acct["by_account"]) - 100) < 0.2
                 week = await call("cloud_costs", {"days": 7})
                 assert 0 < week["total"] < costs["total"]
                 billed = [f for f in (await call("find_cost_savings"))["findings"] if f["cost_basis"] == "billed"]

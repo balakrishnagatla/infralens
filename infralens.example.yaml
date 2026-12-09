@@ -35,6 +35,12 @@ provider_options:
     # profile: prod-readonly
     # log_groups: [/ecs/payment-api, /ecs/checkout]   # default: first 25 log groups
     max_log_groups: 25
+    # Multiple accounts (env INFRALENS_AWS_* wins). Run from the management account.
+    # accounts: organization              # or a list of 12-digit ids (quote them); unset = current credentials only
+    # role_name: infralens-readonly       # role assumed in each account
+    # external_id: change-me-16-chars-min
+    # max_parallel: 4
+    # include_current: true               # also scan the calling account without assuming a role
   kubernetes:
     # context: my-cluster              # default: current kubeconfig context (or in-cluster)
     # namespaces: [shop, payments]     # allowlist; default: everything except system namespaces

@@ -24,7 +24,8 @@ def _costs(args, eng: Engine) -> int:
     from . import costs
 
     before = costs.REQUESTS
-    r = eng.cost_report(days=max(1, min(args.days, 30)), refresh=args.refresh, fetch=True)
+    r = eng.cost_report(days=max(1, min(args.days, 30)), refresh=args.refresh, fetch=True,
+                        group_by=getattr(args, "group_by", "service"))
     made = costs.REQUESTS - before
     if args.json:
         print(json.dumps({**r, "api_requests_made": made}, indent=2))
@@ -34,8 +35,13 @@ def _costs(args, eng: Engine) -> int:
         return 0
     p = r["period"]
     print(f"Billed cost per service, {p['start']} to {p['end']} ({p['days']} days), source: {r['source']}")
-    for s in r["services"]:
-        print(f"  {s['service']:<45} {r['currency']} {s['usd']:>10,.2f}  {s['share_percent']:>5.1f}%")
+    if r["group_by"] == "account":
+        for a in r["by_account"]:
+            label = a["account"] if a["account_name"] == a["account"] else f"{a['account']} {a['account_name']}"
+            print(f"  {label:<45} {r['currency']} {a['usd']:>10,.2f}  {a['share_percent']:>5.1f}%")
+    else:
+        for s in r["services"]:
+            print(f"  {s['service']:<45} {r['currency']} {s['usd']:>10,.2f}  {s['share_percent']:>5.1f}%")
     print(f"  {'Total':<45} {r['currency']} {r['total']:>10,.2f}")
     if made:
         print(f"as of {r['as_of']}: fetched from Cost Explorer now ({made} API request(s), about "
@@ -81,6 +87,8 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--days", type=int, default=30, help="last N days to total, 1-30 (default 30)")
     c.add_argument("--refresh", action="store_true",
                    help="fetch from Cost Explorer now even if cached (each API request costs about $0.01)")
+    c.add_argument("--group-by", choices=["service", "account"], default="service",
+                   help="also total per AWS account (multi-account setups)")
     c.add_argument("--json", action="store_true")
 
     sub.add_parser("savings", help="show cost savings captured and still available")
@@ -129,7 +137,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="check CloudTrail for write events by infralens's read-only identities (exit 1 if any)")
     pr.add_argument("--principal", action="append",
                     help="substring of the role ARN infralens runs as (repeatable; default: env "
-                         "INFRALENS_READONLY_PRINCIPALS or the deploy/aws roles infralens-server-, infralens-agent-)")
+                         "INFRALENS_READONLY_PRINCIPALS or the roles infralens-server-, infralens-agent- and "
+                         "infralens-readonly)")
     pr.add_argument("--hours", type=float, default=24.0, help="how far back to look (default 24, max 2160)")
     pr.add_argument("--include-housekeeping", action="store_true",
                     help="also count sign-in, STS and CloudShell session events (skipped by default)")
@@ -255,7 +264,7 @@ def _context_cmd(args, eng: Engine) -> int:
     return 0
 
 
-DEFAULT_READONLY_PRINCIPALS = ["role/infralens-server-", "role/infralens-agent-"]
+DEFAULT_READONLY_PRINCIPALS = ["role/infralens-server-", "role/infralens-agent-", "role/infralens-readonly"]
 
 
 def _prove_readonly(args, session=None) -> int:
