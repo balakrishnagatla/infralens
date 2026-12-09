@@ -162,15 +162,21 @@ Then ask:
 
 | MCP tool | Purpose |
 |---|---|
-| `scan` | All discoveries, plus what's new or resolved since the last scan |
-| `find_cost_savings` | Cost savings opportunities with totals by team |
-| `find_incidents` | Reliability alerts, each with suspected changes |
-| `what_changed` | Deploys and write events in the last N hours |
-| `search_logs` | Log search, secrets masked |
-| `list_findings` · `acknowledge_finding` · `suppress_finding` | Triage. Changes infralens' own state, **never the cloud** |
+| `scan` | Full discovery scan: reliability alerts, cost savings and ownership gaps, plus what is new or resolved |
+| `find_cost_savings` | Idle and unused resources you can reclaim, sorted by monthly savings, with totals by team |
+| `find_incidents` | Firing alarms, log error spikes and capacity risks, each with the changes just before it |
+| `what_changed` | Deploy and write events from the audit trails in the last 1-720 hours |
+| `search_logs` | Log search with secrets masked, over the last 1-1440 minutes |
+| `list_findings` | Tracked findings with status (new, open, acknowledged, suppressed, resolved) |
+| `acknowledge_finding` · `suppress_finding` | Triage. Changes infralens' own state, **never the cloud** |
 | `savings_report` | Cost savings captured and still available |
 | `list_providers` | Installed and enabled providers |
+| `exit_report` | Lock-in score and one-time egress estimate |
+| `propose_fix` · `list_fixes` | Ask a person to approve a fix, and follow its status ([approved fixes](#approved-fixes-off-by-default)) |
 | `service_context` · `list_services` · `who_owns` | Owner, resources, findings, savings and runbooks for a service, each with source and as-of time ([details](#ops-context-for-agents)) |
+
+Every tool has a title and read-only / state-changing annotations, and every parameter has a description and
+limits, so an agent can call them correctly without guessing.
 
 Plus the prompts `morning_check` and `investigate(service)`.
 
@@ -349,6 +355,20 @@ infralens owner payment-api-5xx-rate # who owns one resource, and where that ans
 infralens context payment-api --json
 ```
 
+## Automation levels
+
+The CNCF TAG Operational Resilience initiative is drafting a framework of "levels of service reliability
+automation" ([cncf/toc#1984](https://github.com/cncf/toc/issues/1984); it is a draft and may change):
+0 manual, 1 rule-book automation, 2 reactive assistants, 3 proactive guidance, 4 human-in-the-loop autonomy,
+5 full autonomy. Where infralens sits:
+
+| Level | infralens |
+|---|---|
+| 2-3 reactive assistants and proactive guidance | `scan`, `find_cost_savings`, `find_incidents`, `what_changed`, `search_logs`: read-only discovery and diagnosis |
+| 3 proactive guidance | `service_context`, `list_services`, `who_owns`: owners, runbooks and history so an agent can act on the right thing |
+| 4 human-in-the-loop autonomy | `propose_fix` plus a person's approval, executed by a separate narrow role (off by default) |
+| 5 full autonomy | Deliberately not offered: infralens never changes infrastructure without a person's approval |
+
 ## Audit log and keys
 
 Give each agent or team its own key, so the audit log can tell them apart:
@@ -455,6 +475,11 @@ pip install -e ".[aws,k8s,dev]" && pytest -q && ruff check src tests demo
 - [x] Per-agent policies and OAuth / OIDC sign-in (v0.7)
 - [x] Read-only proof: CI gate on every AWS call, CloudTrail check on a live account
 - [x] Ops context: owners, runbooks and history for a service, each with source and as-of time (v0.8)
+- [x] Tool definitions for agents: documented parameters, titles and end-to-end MCP tests (v0.9.0)
+- [ ] glama.json and related-servers polish
+- [ ] Real-user feedback round
+- [ ] OpenCost MCP guardrails proposal (read-only scopes and an audit log)
+- [ ] Automation-level metadata per tool
 - [ ] Multi-account AWS (assume a read-only role per account)
 - [ ] OAuth 2.1 for the hosted MCP server
 - [ ] Actual costs from Cost Explorer / Azure Cost Management alongside list-price estimates

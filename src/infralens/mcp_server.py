@@ -7,7 +7,7 @@ Cloud:  infralens serve --http --port 8080   (Streamable HTTP at /mcp, named key
 from __future__ import annotations
 
 import os
-from typing import Any
+from typing import Annotated, Any, Literal
 
 try:  # MCP Python SDK v2
     from mcp.server.mcpserver import Context, MCPServer
@@ -15,6 +15,7 @@ except ImportError:  # pragma: no cover - SDK v1
     from mcp.server.fastmcp import Context  # type: ignore[no-redef]
     from mcp.server.fastmcp import FastMCP as MCPServer  # type: ignore[no-redef]
 from mcp.types import ToolAnnotations
+from pydantic import Field
 
 from . import __version__, safety
 from .engine import Engine
@@ -39,6 +40,13 @@ person to approve (in Slack or the CLI). Say that it is waiting for approval; ne
 RO = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=True)
 STATE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True,
                         open_world_hint=False)
+
+# Read-only, answered from infralens's own store or local files (never reaches a cloud).
+LOCAL_RO = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True,
+                           open_world_hint=False)
+# Creates a proposal a person must approve; not idempotent (each call may create a new record).
+PROPOSE = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False,
+                          open_world_hint=False)
 
 _engine: Engine | None = None
 
@@ -71,12 +79,26 @@ safety.agent_rules = _rule_for
 safety.finding_lookup = _finding
 
 
-@mcp.tool(annotations=RO)
+Providers = Annotated[list[str] | None, Field(
+    description="Clouds to include, as a list of names (known: aws, azure, kubernetes, mock). "
+                "Omit to use every provider enabled by policy.",
+    examples=[["aws"], ["aws", "azure"]])]
+FindingId = Annotated[str, Field(
+    description="Finding id exactly as returned by scan, find_cost_savings or list_findings.",
+    min_length=1, examples=["aws:ebs-unattached:vol-0abc123"])]
+ServiceName = Annotated[str, Field(
+    description="Service name as in the catalog or its `service` tag, e.g. payment-api.",
+    min_length=1, examples=["payment-api"])]
+
+
+@mcp.tool(title="Scan for discoveries", annotations=RO)
 @audited("scan")
-def scan(providers: list[str] | None = None, ctx: Context | None = None) -> dict:
-    """Full discovery scan across the configured clouds: reliability alerts, cost savings opportunities
-    and ownership gaps. Returns totals, what is new or resolved since the last scan, and every discovery
-    with evidence and a suggested action."""
+def scan(providers: Providers = None, ctx: Context | None = None) -> dict:
+    """Runs a full discovery scan: reliability alerts, cost savings opportunities and ownership gaps.
+    Use it first for the whole picture; use find_cost_savings or find_incidents to focus on one kind.
+    Returns totals, what is new or resolved since the last scan, and each discovery with evidence and a
+    suggested action. Read-only, never changes your cloud. Next: find_cost_savings, what_changed or
+    list_findings."""
     r = engine().scan(providers=providers)
     return mask({
         "clouds": r.providers,
@@ -93,12 +115,19 @@ def scan(providers: list[str] | None = None, ctx: Context | None = None) -> dict
     })
 
 
-@mcp.tool(annotations=RO)
+@mcp.tool(title="Find cost savings", annotations=RO)
 @audited("find_cost_savings")
-def find_cost_savings(min_monthly_usd: float = 0.0, providers: list[str] | None = None,
-                      ctx: Context | None = None) -> dict:
-    """Cost savings opportunities: idle and unused resources you can reclaim (unattached disks,
-    idle VMs/DBs, unused IPs, old snapshots), sorted by estimated monthly savings, totals by team."""
+def find_cost_savings(
+    min_monthly_usd: Annotated[float, Field(
+        description="Only return opportunities worth at least this many US dollars per month (list-price "
+                    "estimate). 0 returns all.", ge=0, examples=[50])] = 0.0,
+    providers: Providers = None,
+    ctx: Context | None = None,
+) -> dict:
+    """Finds idle and unused resources you can reclaim: unattached disks, idle VMs and databases, unused IPs,
+    old snapshots. Use it for a savings-only view; use scan for everything. Returns findings sorted by
+    estimated monthly savings, with totals and a split by team. Read-only, never changes your cloud. Next:
+    propose_fix to ask a person to approve a fix, or acknowledge_finding."""
     r = engine().scan(categories=("savings",), providers=providers)
     items = [f for f in r.savings if f.est_monthly_cost_usd >= min_monthly_usd]
     total = round(sum(f.est_monthly_cost_usd for f in items), 2)
@@ -109,93 +138,141 @@ def find_cost_savings(min_monthly_usd: float = 0.0, providers: list[str] | None 
                  "findings": [_slim(f) for f in items], "errors": r.errors})
 
 
-@mcp.tool(annotations=RO)
+@mcp.tool(title="Find reliability alerts", annotations=RO)
 @audited("find_incidents")
-def find_incidents(providers: list[str] | None = None, ctx: Context | None = None) -> dict:
-    """Reliability alerts: firing alarms, log error spikes and capacity risks, each correlated with the changes
-    (deploys, config/API writes) that happened shortly before it started."""
+def find_incidents(providers: Providers = None, ctx: Context | None = None) -> dict:
+    """Finds reliability alerts: firing alarms, log error spikes and capacity risks. Use it when something is
+    unhealthy; use scan for a full picture. Returns each alert with the deploys and config or API writes that
+    happened shortly before it started. Read-only, never changes your cloud. Next: search_logs for evidence,
+    or service_context for the owner and runbooks."""
     r = engine().scan(categories=("incident",), providers=providers)
     return mask({"incidents": [_slim(f) for f in r.incidents], "errors": r.errors})
 
 
-@mcp.tool(annotations=RO)
+@mcp.tool(title="Show recent changes", annotations=RO)
 @audited("what_changed")
-def what_changed(hours: int = 24, providers: list[str] | None = None, ctx: Context | None = None) -> dict:
-    """Write/deploy events in the last N hours (CloudTrail, Azure Activity Log, ...), newest first."""
-    hours = max(1, min(hours, 24 * 7))
+def what_changed(
+    hours: Annotated[int, Field(description="How many hours back to look.", ge=1, le=720, examples=[6, 24])] = 24,
+    providers: Providers = None,
+    ctx: Context | None = None,
+) -> dict:
+    """Lists write and deploy events from the audit trails (CloudTrail, Azure Activity Log), newest first.
+    Use it to see what changed before a problem; use find_incidents for alerts. Returns up to 100 events
+    with time, actor, action and resource. Read-only, never changes your cloud. Next: search_logs around
+    the same time."""
+    hours = max(1, min(hours, 720))
     changes = engine().what_changed(hours=hours, providers=providers)
     return mask({"hours": hours, "count": len(changes),
                  "changes": [c.model_dump(mode="json") for c in changes[:100]]})
 
 
-@mcp.tool(annotations=RO)
+@mcp.tool(title="Search logs", annotations=RO)
 @audited("search_logs")
-def search_logs(query: str, minutes: int = 60, source: str | None = None,
-                providers: list[str] | None = None, ctx: Context | None = None) -> dict:
-    """Search recent logs for a term (e.g. 'timeout', 'pool exhausted'); `source` narrows to one log
-    group. Use '*' to sample everything. Secrets are masked before results are returned."""
+def search_logs(
+    query: Annotated[str, Field(description="Text to look for, e.g. 'timeout' or 'pool exhausted'. Use '*' "
+                                            "to sample everything.", min_length=1, examples=["timeout", "*"])],
+    minutes: Annotated[int, Field(description="How many minutes back to search.", ge=1, le=1440,
+                                  examples=[30, 60])] = 60,
+    source: Annotated[str | None, Field(description="Narrow the search to one log group or source, e.g. "
+                                                    "/demo/payment-api. Omit to search all.")] = None,
+    providers: Providers = None,
+    ctx: Context | None = None,
+) -> dict:
+    """Searches recent logs for a term, with secrets masked before results are returned. Use it to confirm
+    the cause of an alert; use what_changed for deploys instead. Returns the matching lines with source and
+    time. Read-only, never changes your cloud. Next: what_changed or service_context."""
     minutes = max(1, min(minutes, 24 * 60))
     rows = engine().search_logs(query, minutes=minutes, source=source, providers=providers)
     return {"query": query, "minutes": minutes, "count": len(rows), "lines": rows}
 
 
-@mcp.tool(annotations=RO)
+@mcp.tool(title="List tracked findings", annotations=LOCAL_RO)
 @audited("list_findings")
-def list_findings(status: str | None = None, category: str | None = None, ctx: Context | None = None) -> dict:
-    """Tracked findings from previous scans with lifecycle status
-    (new | open | acknowledged | suppressed | resolved) and first/last seen times."""
+def list_findings(
+    status: Annotated[Literal["new", "open", "acknowledged", "suppressed", "resolved"] | None, Field(
+        description="Only findings in this lifecycle status. Omit for all.")] = None,
+    category: Annotated[Literal["savings", "incident", "ownership"] | None, Field(
+        description="Only this kind: savings (cost savings), incident (reliability alert) or ownership "
+                    "(ownership gap). Omit for all.")] = None,
+    ctx: Context | None = None,
+) -> dict:
+    """Lists findings tracked from previous scans, with status and first and last seen times. Use it to pick
+    a finding id or review triage; use scan to refresh the data first. Returns up to 200 findings. Read-only
+    and answered from infralens's own store, never changes your cloud. Next: acknowledge_finding,
+    suppress_finding or propose_fix."""
     rows = engine().store.list(status=status, category=category)
     for r in rows:
         r.pop("tags", None)
     return mask({"count": len(rows), "findings": rows[:200]})
 
 
-@mcp.tool(annotations=STATE)
+@mcp.tool(title="Acknowledge a finding", annotations=STATE)
 @audited("acknowledge_finding", writes=True)
-def acknowledge_finding(finding_id: str, note: str = "", ctx: Context | None = None) -> dict:
-    """Mark a finding as acknowledged (someone is on it). Changes infralens state only, never the cloud."""
+def acknowledge_finding(
+    finding_id: FindingId,
+    note: Annotated[str, Field(description="Optional note on who is handling it or why.",
+                               examples=["Alex is on it, ticket OPS-42"])] = "",
+    ctx: Context | None = None,
+) -> dict:
+    """Marks a finding as acknowledged, meaning someone is working on it. Use it to track ownership; use
+    suppress_finding to hide a finding for good. Returns whether the finding was found and updated. Changes
+    infralens state only, never the cloud. Next: propose_fix if a person should approve a fix."""
     return {"finding_id": finding_id, "acknowledged": engine().acknowledge(finding_id, note)}
 
 
-@mcp.tool(annotations=STATE)
+@mcp.tool(title="Suppress a finding", annotations=STATE)
 @audited("suppress_finding", writes=True)
-def suppress_finding(finding_id: str, reason: str, ctx: Context | None = None) -> dict:
-    """Hide a finding from future reports (e.g. 'intentional DR standby'). A reason is required.
-    Changes infralens state only, never the cloud."""
+def suppress_finding(
+    finding_id: FindingId,
+    reason: Annotated[str, Field(description="Why this finding is expected, e.g. 'intentional DR standby'. "
+                                             "Required and kept in the audit trail.", min_length=1,
+                                 examples=["intentional DR standby"])],
+    ctx: Context | None = None,
+) -> dict:
+    """Hides a finding from future reports because it is expected, such as a DR standby. Use it for accepted
+    findings; use acknowledge_finding when work is still planned. A reason is required. Returns whether it
+    was suppressed. Changes infralens state only, never the cloud. Next: list_findings to confirm."""
     if not reason.strip():
         return {"error": "A reason is required to suppress a finding."}
     return {"finding_id": finding_id, "suppressed": engine().suppress(finding_id, reason)}
 
 
-@mcp.tool(annotations=RO)
+@mcp.tool(title="Savings report", annotations=LOCAL_RO)
 @audited("savings_report")
 def savings_report(ctx: Context | None = None) -> dict:
-    """Proof of value: cost savings captured, cost savings still available, reliability alerts raised."""
+    """Shows the proof of value: cost savings captured, cost savings still available and reliability alerts
+    raised. Use it for a status or progress summary; use find_cost_savings for the individual items. Takes no
+    arguments. Read-only and answered from infralens's own store, never changes your cloud. Next:
+    find_cost_savings."""
     return engine().store.savings()
 
 
-@mcp.tool(annotations=RO)
+@mcp.tool(title="List cloud providers", annotations=LOCAL_RO)
 @audited("list_providers")
 def list_providers(ctx: Context | None = None) -> dict:
-    """Which cloud plugins are installed and which are enabled by policy."""
+    """Lists which cloud provider plugins are installed and which are enabled by policy. Use it to learn
+    which names the providers argument of other tools accepts. Takes no arguments. Returns `installed` and
+    `enabled` lists. Read-only, never changes your cloud. Next: scan."""
     return {"installed": available(), "enabled": engine().provider_names}
 
 
-@mcp.tool(annotations=RO)
+@mcp.tool(title="Cloud exit report", annotations=RO)
 @audited("exit_report")
-def exit_report(providers: list[str] | None = None, ctx: Context | None = None) -> dict:
-    """How locked in is this account, and what would leaving cost? A 0-100 lock-in score, every service placed
-    as portable / moderate / provider-specific with what it would become elsewhere, the data volume, and a
-    one-time egress estimate at list price. Use it for exit planning, sovereignty or multi-cloud questions."""
+def exit_report(providers: Providers = None, ctx: Context | None = None) -> dict:
+    """Estimates how locked in an account is and what leaving would cost. Use it for exit planning,
+    sovereignty or multi-cloud questions. Returns a 0-100 lock-in score, each service as portable, moderate
+    or provider-specific, the data volume and a one-time egress estimate at list price. Read-only, never
+    changes your cloud. Next: scan for current cost savings."""
     return engine().exit_report(providers)
 
 
-@mcp.tool(annotations=STATE)
+@mcp.tool(title="Propose a fix for approval", annotations=PROPOSE)
 @audited("propose_fix", writes=True)
-def propose_fix(finding_id: str, ctx: Context | None = None) -> dict:
-    """Ask a person to approve a fix for one savings finding (release an unused IP, snapshot and delete an
-    unattached volume, stop an idle instance). Nothing changes until a person approves it in Slack or with
-    `infralens fixes approve`. Only available when the operator turned approved fixes on."""
+def propose_fix(finding_id: FindingId, ctx: Context | None = None) -> dict:
+    """Asks a person to approve a fix for one cost savings finding, such as releasing an unused IP or
+    stopping an idle instance. Creates a proposal a person must approve; nothing changes until then. Only
+    works when the operator turned approved fixes on, otherwise it explains how to proceed. Returns the
+    proposal and how to approve it. Next: list_fixes to follow its status."""
     from .fixes import FixError, Fixes, enabled, notify_slack
     from .safety import caller
 
@@ -218,10 +295,17 @@ def propose_fix(finding_id: str, ctx: Context | None = None) -> dict:
             "approve_with": "Slack" if notified else f"infralens fixes approve {fix['id']}"}
 
 
-@mcp.tool(annotations=RO)
+@mcp.tool(title="List fix proposals", annotations=LOCAL_RO)
 @audited("list_fixes")
-def list_fixes(status: str | None = None, ctx: Context | None = None) -> dict:
-    """Fix proposals and what happened to them: pending, executed, rejected, failed or expired."""
+def list_fixes(
+    status: Annotated[Literal["pending", "running", "executed", "rejected", "failed", "expired"] | None, Field(
+        description="Only proposals in this status. Omit for all.")] = None,
+    ctx: Context | None = None,
+) -> dict:
+    """Lists fix proposals and what happened to each: pending, executed, rejected, failed or expired. Use it
+    after propose_fix to follow a proposal. Returns count and the proposals with finding, status and who
+    decided. Read-only and answered from infralens's own store, never changes your cloud. Next:
+    list_findings."""
     from .fixes import Fixes
 
     rows = Fixes(engine().store.path).list(status)
@@ -235,33 +319,41 @@ def _visible_findings(ctx: Context | None) -> list[dict]:
     return [f for f in engine().store.list() if rule is None or rule.allows_finding(f)]
 
 
-@mcp.tool(annotations=RO)
+@mcp.tool(title="Service context", annotations=LOCAL_RO)
 @audited("service_context")
-def service_context(service: str, ctx: Context | None = None) -> dict:
-    """Everything known about one service in a single call: owner, resources, open findings, cost savings
-    captured and available, reliability alerts in the last 30 days, and matching runbooks. Every item carries
-    its `source` (file path or "infralens store") and `as_of` time, so cite them and mention anything marked
-    stale. Read-only."""
+def service_context(service: ServiceName, ctx: Context | None = None) -> dict:
+    """Gathers everything known about one service in a single call. Use it at the start of an investigation;
+    use who_owns when you only have a resource id. Returns owner, resources, open findings, savings, alerts
+    from the last 30 days and matching runbooks, each with its source and as-of time (cite them, and mention
+    anything stale). Read-only, never changes your cloud. Next: find_incidents or search_logs."""
     from . import context as _ctx
 
     return mask(_ctx.service_context(service, engine().policy, _visible_findings(ctx), utcnow()))
 
 
-@mcp.tool(annotations=RO)
+@mcp.tool(title="List services", annotations=LOCAL_RO)
 @audited("list_services")
 def list_services(ctx: Context | None = None) -> dict:
-    """Services from the catalog plus any `service` tag seen on discoveries, with owner and open findings."""
+    """Lists known services from the catalog plus any `service` tag seen on discoveries. Use it to find the
+    exact service name before service_context. Takes no arguments. Returns each service with its owner and
+    number of open findings. Read-only, never changes your cloud. Next: service_context."""
     from . import context as _ctx
 
     rows = _ctx.list_services(engine().policy, _visible_findings(ctx))
     return mask({"count": len(rows), "services": rows})
 
 
-@mcp.tool(annotations=RO)
+@mcp.tool(title="Who owns a resource", annotations=LOCAL_RO)
 @audited("who_owns")
-def who_owns(resource_id: str, ctx: Context | None = None) -> dict:
-    """Who owns a cloud resource: owner and team from its tags and any catalog service it belongs to, each
-    with its source and as-of time. Says so when the resource is unknown."""
+def who_owns(
+    resource_id: Annotated[str, Field(description="Cloud resource id or name, as shown in a finding.",
+                                      min_length=1, examples=["vol-0abc123"])],
+    ctx: Context | None = None,
+) -> dict:
+    """Finds who owns a cloud resource, from its tags and any catalog service it belongs to. Use it when you
+    have a resource id from a finding; use service_context when you have a service name. Returns owner and
+    team, each with source and as-of time, and says so when the resource is unknown. Read-only, never
+    changes your cloud. Next: acknowledge_finding or service_context."""
     from . import context as _ctx
 
     return mask(_ctx.who_owns(resource_id, engine().policy, _visible_findings(ctx)))
