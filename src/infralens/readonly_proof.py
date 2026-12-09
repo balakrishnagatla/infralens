@@ -25,6 +25,9 @@ import json
 from datetime import datetime
 from typing import Any
 
+# Roles infralens runs as by default (the server, agent and multi-account read-only role names).
+DEFAULT_READONLY_PRINCIPALS = ["role/infralens-server-", "role/infralens-agent-", "role/infralens-readonly"]
+
 # Operation name prefixes that only read. Anything else counts as a write.
 READ_PREFIXES = ("Describe", "Get", "List", "Lookup", "Filter", "Search", "BatchGet")
 

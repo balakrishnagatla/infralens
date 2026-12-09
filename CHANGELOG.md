@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Proof file for your security reviewer (v0.13).** `infralens prove [--out DIR] [--hours N] [--no-scan]
+  [--no-cloudtrail] [--json]` runs a full scan (current policy, multi-account included) with a recorder on every AWS
+  session, assumed-role sessions too, and writes `proof.json`, a self-contained `proof.html` and a
+  sha256sum-compatible `MANIFEST.sha256`. It lists every API call (account, service, operation, region, count), the
+  CloudTrail check, the audit-log chain verification, the per-agent policies in force and who infralens runs as
+  (secrets are never included; the external ID shows only as set or unset). Verdict `PASS` (exit 0) or `FAIL`
+  (exit 1): any non-read call in the scan, a CloudTrail write by a read-only identity, or a broken audit chain fails
+  it; CloudTrail being unavailable is recorded as a caveat, not a crash
+  - `infralens prove --verify DIR` recomputes the hashes and re-derives the verdict from the data; any changed or
+    missing file, or a verdict that does not follow from the data, exits 1
+  - `prove-readonly` is unchanged
 - **Top AWS cost drivers (v0.12).** Six new cost savings checks in `find_cost_savings` and `scan`, with list-price
   estimates and evidence: `idle_nat_gateway` (about no bytes over the lookback), `idle_load_balancer` (ALB with about
   no requests, NLB with about no new flows, or no healthy targets in any target group), `gp2_to_gp3`,

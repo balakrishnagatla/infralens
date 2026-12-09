@@ -38,14 +38,14 @@ everywhere: GitHub release, PyPI, container image, MCP Registry and Glama. Exter
 - [x] Tests: each check with seeded resources; read-only proof gate still passes
 
 ### v0.13 Proof file (`infralens prove`)
-- [ ] One file (JSON + readable HTML) a team can give its security reviewer:
+- [x] One file (JSON + readable HTML) a team can give its security reviewer:
       every AWS API call a scan made (all reads), CloudTrail check result, audit-log chain verification,
       per-agent policies in force, infralens version and role ARNs
-- [ ] Integrity: SHA-256 manifest; optional keyless signature (cosign)
-- [ ] Tests: generated against the simulated account; tampering is detected
+- [x] Integrity: SHA-256 manifest, checked by `infralens prove --verify DIR`
+- [x] Tests: generated against the simulated account; tampering is detected
 
 ### v0.14 Scale and output schemas
-- [ ] Simulated organisation in CI: 10 accounts x 3 regions x ~5,000 resources
+- [ ] Simulated organisation in CI: 10 accounts x 3 regions x a few hundred resources per account (enough to show it scales; CI stays fast)
 - [ ] Budgets enforced in CI: full scan time, API calls, memory
 - [ ] Output schemas for all MCP tools (agents know exactly what each tool returns), with a short example each
 - [ ] e2e MCP tests validate every tool response against its schema
@@ -54,6 +54,9 @@ everywhere: GitHub release, PyPI, container image, MCP Registry and Glama. Exter
 - [ ] 15-minute quickstart: deploy the role(s), scan, see billed savings, generate the proof file
 - [ ] Tried end to end on the maintainer's own AWS account (single account and Organization); issues fixed
 - [ ] Docs, CHANGELOG and release notes; announce (talk, LinkedIn, CNCF Slack)
+
+## After v1.0
+- [ ] Keyless signature (cosign) for the proof file's manifest, so a reviewer can check who produced it
 
 ## Who does what
 - **Claude (Sonnet builds, Opus plans):** code, tests, CI, docs, releases for every item above.

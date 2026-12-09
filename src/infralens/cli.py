@@ -10,6 +10,7 @@ import sys
 from . import __version__
 from .engine import Engine
 from .policy import load_policy
+from .readonly_proof import DEFAULT_READONLY_PRINCIPALS
 from .report import render_markdown
 
 
@@ -144,6 +145,14 @@ def main(argv: list[str] | None = None) -> int:
                     help="also count sign-in, STS and CloudShell session events (skipped by default)")
     pr.add_argument("--json", action="store_true")
 
+    pv = sub.add_parser("prove", help="write a proof file (JSON + HTML + SHA-256 manifest) for your security reviewer")
+    pv.add_argument("--out", help="output folder (default ./infralens-proof-<UTC timestamp>)")
+    pv.add_argument("--hours", type=float, default=24.0, help="CloudTrail look-back in hours (default 24, max 2160)")
+    pv.add_argument("--no-scan", action="store_true", help="skip the scan (no API call list)")
+    pv.add_argument("--no-cloudtrail", action="store_true", help="skip the CloudTrail check")
+    pv.add_argument("--json", action="store_true", help="print proof.json to stdout")
+    pv.add_argument("--verify", metavar="DIR", help="verify an existing proof folder against its manifest")
+
     sub.add_parser("services", help="list services (catalog and tags) with owner and open findings")
     cx = sub.add_parser("context", help="owner, resources, findings, savings and runbooks for one service")
     cx.add_argument("service")
@@ -160,6 +169,8 @@ def main(argv: list[str] | None = None) -> int:
         return _fixes(args)
     if args.cmd == "prove-readonly":
         return _prove_readonly(args)
+    if args.cmd == "prove":
+        return _prove(args)
     if args.cmd == "exit-report":
         from .exit_report import render_markdown as render_exit
 
@@ -264,7 +275,21 @@ def _context_cmd(args, eng: Engine) -> int:
     return 0
 
 
-DEFAULT_READONLY_PRINCIPALS = ["role/infralens-server-", "role/infralens-agent-", "role/infralens-readonly"]
+
+
+def _prove(args) -> int:
+    from . import prove
+
+    if args.verify:
+        return prove.cli_verify(args.verify, as_json=args.json)
+    if not 0 < args.hours:
+        print("--hours must be greater than 0", file=sys.stderr)
+        return 2
+    policy = load_policy(args.policy)
+    if args.provider:
+        policy.providers = args.provider
+    return prove.cli_prove(policy, out=args.out, hours=args.hours, scan=not args.no_scan,
+                           cloudtrail=not args.no_cloudtrail, as_json=args.json)
 
 
 def _prove_readonly(args, session=None) -> int:
