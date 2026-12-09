@@ -14,7 +14,7 @@ tofu init
 tofu apply -var deploy_server=false -var deploy_agent=false
 
 # 2) Build and push both images (ECR tags are immutable, so use a new TAG for every release)
-ACCOUNT=$(aws sts get-caller-identity --query Account --output text); REGION=us-east-1; TAG=0.9.0
+ACCOUNT=$(aws sts get-caller-identity --query Account --output text); REGION=us-east-1; TAG=1.0.0
 aws ecr get-login-password --region $REGION | docker login --username AWS --password-stdin $ACCOUNT.dkr.ecr.$REGION.amazonaws.com
 docker build -t $(tofu output -raw ecr_server_repo):$TAG -f ../../Dockerfile ../.. && docker push $(tofu output -raw ecr_server_repo):$TAG
 docker build -t $(tofu output -raw ecr_agent_repo):$TAG  -f ../../Dockerfile.lambda ../.. && docker push $(tofu output -raw ecr_agent_repo):$TAG
@@ -40,7 +40,7 @@ member account (on the roadmap).
 
 ```hcl
 module "infralens_readonly" {
-  source                 = "git::https://github.com/balakrishnagatla/infralens-modules.git//modules/aws-readonly-role?ref=aws-readonly-role/v0.2.0"
+  source                 = "git::https://github.com/balakrishnagatla/infralens-modules.git//modules/aws-readonly-role?ref=aws-readonly-role/v0.3.0"
   trusted_principal_arns = ["arn:aws:iam::123456789012:user/you"]
 }
 ```

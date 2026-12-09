@@ -660,7 +660,7 @@ model in `src/infralens/schemas.py`, run `python scripts/gen_tools_doc.py` to re
 - [x] Proof file for security reviewers: `infralens prove` and `prove --verify` (v0.13)
 - [x] Output schemas for every MCP tool, and a scale test in CI (v0.14)
 - [x] 15-minute [quickstart](docs/QUICKSTART.md)
-- [ ] **v1.0 AWS complete**: tried end to end on the maintainer's own AWS account (single account and Organization), then release ([plan](docs/ROADMAP-v1.md))
+- [x] **v1.0 AWS complete**: tried end to end on the maintainer's own AWS account, released as 1.0.0 ([plan](docs/ROADMAP-v1.md))
 - [ ] Azure Cost Management alongside list-price estimates
 - [ ] GCP provider · Kubernetes idle workloads from metrics-server
 

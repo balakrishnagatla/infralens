@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [1.0.0] - UNRELEASED
+## [1.0.0] - 2026-12-09
 
 **AWS complete.** One AWS account or a whole Organization, in about 15 minutes ([quickstart](docs/QUICKSTART.md)): real billed
 costs next to list-price estimates (opt-in Cost Explorer), multi-account scans through AWS Organizations, the top AWS cost
