@@ -549,6 +549,35 @@ are a different principal and are not counted. Limits: CloudTrail management eve
 other data events), 90 days back, and events can take about 15 minutes to appear. The caller needs
 `cloudtrail:LookupEvents`.
 
+## Proof file for your security reviewer
+
+One command produces what a reviewer asks for, from a real scan of your account(s):
+
+```bash
+infralens prove                       # writes ./infralens-proof-<UTC timestamp>/
+infralens prove --out ./proof --hours 168 --no-cloudtrail --json
+infralens prove --verify ./proof      # re-check a proof folder later (or on the reviewer's machine)
+```
+
+The folder holds `proof.json`, `proof.html` (one self-contained page, no external assets) and `MANIFEST.sha256`
+(`sha256sum -c MANIFEST.sha256` works). Inside:
+
+- every AWS API call the scan made (account, service, operation, region, count), each classified as a read or not.
+  The scan runs with your current policy and multi-account settings, and calls through assumed-role sessions are
+  recorded too. One non-read call fails the proof
+- the CloudTrail check from `prove-readonly` (write events by the read-only roles, per account); if CloudTrail
+  cannot be read this is recorded and the proof still completes
+- the audit log's hash-chain verification (an edited or removed record fails the proof) and the last record's hash
+- the per-agent policies in force, who infralens runs as (caller ARN per account, read-only role, remediation role,
+  whether fixes are enabled) and the infralens and Python versions
+- no secrets: no keys, tokens or webhook URLs, and the external ID shows only as `set` or `unset`
+
+Exit code `0` = PASS, `1` = FAIL, `2` = usage error. `--verify` exits `1` if a file was changed or is missing, or if
+the verdict does not follow from the data. Limits: the manifest is not signed (signing is planned after v1.0), so
+someone who can rewrite all three files can forge a consistent proof; keep the manifest's hash somewhere else if that
+matters. A hash chain cannot show records cut off the end of the audit log, so compare the recorded last hash with
+a later one. Only AWS calls are recorded.
+
 ## Configuration
 
 Teams tune behaviour in `infralens.yaml` ([example](infralens.example.yaml)) without code changes: idle

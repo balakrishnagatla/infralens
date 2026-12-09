@@ -205,6 +205,7 @@ class AWSProvider(Provider):
         sess = boto3.session.Session(
             aws_access_key_id=creds["AccessKeyId"], aws_secret_access_key=creds["SecretAccessKey"],
             aws_session_token=creds["SessionToken"], region_name=self.regions[0])
+        sess._infralens_account = account_id  # lets a call recorder attribute this session's calls
         if self._session_hook:
             self._session_hook(sess)
         return sess, creds.get("Expiration")
