@@ -5,9 +5,12 @@ After v1.0, the same checklist is repeated for Azure, then Kubernetes. No new cl
 
 **Done means:** a team with many AWS accounts installs infralens in 15 minutes, sees cost savings
 in billed dollars (not only list-price estimates), can approve fixes safely, and can hand its security
-reviewer a proof file. Verified at scale in CI and on at least one real user account.
+reviewer a proof file. Verified at scale in CI and on the maintainer's own AWS account (real bill, real Organization).
 
 ## Releases and checklist
+
+v0.10 to v0.14 are merged to `main` as they land but not published. v1.0 is published once,
+everywhere: GitHub release, PyPI, container image, MCP Registry and Glama. External users are invited after v1.0.
 
 ### v0.10 Real costs (Cost Explorer)
 - [ ] `aws-readonly-role` module: optional `allow_cost_explorer` (ce:GetCostAndUsage, ce:GetCostAndUsageWithResources, ce:GetDimensionValues)
@@ -46,12 +49,12 @@ reviewer a proof file. Verified at scale in CI and on at least one real user acc
 
 ### v1.0 Quickstart and release
 - [ ] 15-minute quickstart: deploy the role(s), scan, see billed savings, generate the proof file
-- [ ] Tried end to end by at least one real user on a real AWS account; issues fixed
+- [ ] Tried end to end on the maintainer's own AWS account (single account and Organization); issues fixed
 - [ ] Docs, CHANGELOG and release notes; announce (talk, LinkedIn, CNCF Slack)
 
 ## Who does what
 - **Claude (Sonnet builds, Opus plans):** code, tests, CI, docs, releases for every item above.
-- **Bala:** find 3-5 real users and run the feedback round; approve the release publish clicks;
-  one real-account test session for v0.10 and v0.11 (Cost Explorer and multiple accounts need a real organisation).
+- **Bala:** one test session on his own AWS account for v0.10 and v0.11 (Cost Explorer and AWS Organizations
+  need a real account); the v1.0 publish click; invite real users and companies after v1.0.
 
 Azure and Kubernetes stay as they are (Azure beta) until v1.0 ships.
