@@ -23,8 +23,11 @@ Plug clouds in on one side and AI clients on the other: Claude, ChatGPT, Cursor,
 Ollama, all over the open [Model Context Protocol](https://modelcontextprotocol.io). infralens discovers and
 explains; a human takes the suggested action.
 
+🚀 **[infralens in 15 minutes: the quickstart](docs/QUICKSTART.md)**: install, deploy the read-only role with OpenTofu,
+scan, see billed costs, prove it only read. One AWS account first, a whole Organization if you like.
+
 📖 **[Documentation wiki](https://github.com/balakrishnagatla/infralens/wiki)** ·
-[Getting started](#quick-start) · [Connect your AI](#connect-your-ai) · [Safety model](#safety-model) ·
+[Quickstart](docs/QUICKSTART.md) · [Getting started](#quick-start) · [Connect your AI](#connect-your-ai) · [Safety model](#safety-model) ·
 [Real-account results](#tested-on-real-infrastructure)
 
 ## Why
@@ -651,10 +654,14 @@ model in `src/infralens/schemas.py`, run `python scripts/gen_tools_doc.py` to re
 - [ ] Real-user feedback round (first 3-5 teams)
 - [ ] OpenCost MCP guardrails proposal (read-only scopes and an audit log)
 - [ ] Automation-level metadata per tool
-- [ ] **v1.0 AWS complete**: real costs, multi-account, top cost drivers, proof file, scale tests ([plan](docs/ROADMAP-v1.md))
+- [x] Real AWS costs: opt-in Cost Explorer, cached 24 hours, billed vs estimated on every finding (v0.10, real-account test pending)
 - [x] Multi-account AWS: assume a read-only role per account via Organizations (v0.11, real-Organization test pending)
 - [x] Top AWS cost drivers: idle NAT gateways and load balancers, gp2 to gp3 (with approved fix), log retention, S3 lifecycle and multipart (v0.12)
-- [ ] Actual costs from Cost Explorer / Azure Cost Management alongside list-price estimates
+- [x] Proof file for security reviewers: `infralens prove` and `prove --verify` (v0.13)
+- [x] Output schemas for every MCP tool, and a scale test in CI (v0.14)
+- [x] 15-minute [quickstart](docs/QUICKSTART.md)
+- [ ] **v1.0 AWS complete**: tried end to end on the maintainer's own AWS account (single account and Organization), then release ([plan](docs/ROADMAP-v1.md))
+- [ ] Azure Cost Management alongside list-price estimates
 - [ ] GCP provider · Kubernetes idle workloads from metrics-server
 
 Costs are on-demand list-price estimates for ranking opportunities, not invoices. MIT licensed.

@@ -1,53 +1,29 @@
 # Changelog
 
-## Unreleased
+## [Unreleased]
 
-- **Output schemas for every tool and a scale test (v0.14).** All 17 MCP tools now return a typed model
-  (`src/infralens/schemas.py`), so the server advertises an `outputSchema` for each and every call returns
-  `structuredContent` next to the same JSON as text. Nothing was renamed or dropped: fields are the ones agents already
-  got, all optional at the top level because a tool can answer `{"error": "..."}` instead, and unknown keys pass
-  through. Each model has a docstring, field descriptions and an example; [docs/TOOLS.md](docs/TOOLS.md) is generated
-  from them (`python scripts/gen_tools_doc.py`, and a test fails when it is stale)
-  - e2e tests call every tool over stdio and validate each response against its advertised `outputSchema`
-    (`jsonschema` joins the `dev` extras); the HTTP test checks the schemas and a few calls too
-  - Scale test (`pytest -m scale`, its own CI job): a simulated Organization of 10 accounts x 3 regions and about
-    3,800 resources, with budgets for scan time, AWS API calls and peak memory, and a check that API calls do not
-    grow with the number of resources. The normal `pytest` run skips it
-  - **Fixed, found by the scale test:** CloudWatch was read with one `GetMetricStatistics` call per instance, database,
-    NAT gateway and load balancer. It is now batched into `GetMetricData` calls (500 queries each), so a scan's API
-    calls no longer grow with the number of resources. Stopped instances' disks are described in one call, and RDS
-    instances are paged. A read-only role without `cloudwatch:GetMetricData` (deployed before v0.14) still works: on
-    AccessDenied infralens falls back to the old per-resource calls; add the action to the role to get the batching
-  - **Fixed, found by the scale test:** every member account's session kept its own copy of the AWS service models, so
-    memory grew by about 30 MB per account (10 accounts: 303 MB at peak). Member sessions now share one loader (43 MB)
-- **Proof file for your security reviewer (v0.13).** `infralens prove [--out DIR] [--hours N] [--no-scan]
-  [--no-cloudtrail] [--json]` runs a full scan (current policy, multi-account included) with a recorder on every AWS
-  session, assumed-role sessions too, and writes `proof.json`, a self-contained `proof.html` and a
-  sha256sum-compatible `MANIFEST.sha256`. It lists every API call (account, service, operation, region, count), the
-  CloudTrail check, the audit-log chain verification, the per-agent policies in force and who infralens runs as
-  (secrets are never included; the external ID shows only as set or unset). Verdict `PASS` (exit 0) or `FAIL`
-  (exit 1): any non-read call in the scan, a CloudTrail write by a read-only identity, or a broken audit chain fails
-  it; CloudTrail being unavailable is recorded as a caveat, not a crash
-  - `infralens prove --verify DIR` recomputes the hashes and re-derives the verdict from the data; any changed or
-    missing file, or a verdict that does not follow from the data, exits 1
-  - `prove-readonly` is unchanged
-- **Top AWS cost drivers (v0.12).** Six new cost savings checks in `find_cost_savings` and `scan`, with list-price
-  estimates and evidence: `idle_nat_gateway` (about no bytes over the lookback), `idle_load_balancer` (ALB with about
-  no requests, NLB with about no new flows, or no healthy targets in any target group), `gp2_to_gp3`,
-  `log_group_no_retention` (biggest stored bytes first), `s3_no_lifecycle` and `s3_incomplete_multipart` (uploads older
-  than 7 days)
-  - S3 is scanned once per account (buckets are checked in their own region); an unreadable bucket is skipped and
-    reported. Multi-account scans and agent account rules apply to the new checks like any other
-  - A check that fails (AccessDenied, throttling) is recorded in the scan's errors and the other checks still run.
-    In multi-account scans a failure inside an account is reported as `<account>: <check> (<region>): <reason>`, and
-    that account's stored findings are not marked resolved for that run
-  - **Approved fix: gp2 to gp3** through the existing propose, approve, execute flow and audit log: `ModifyVolume`
-    (online, non-destructive). Re-checks the volume is still gp2, refuses `infralens-protect=true`, keeps the IOPS a
-    large gp2 volume earned, and only runs in the account of the remediation role
-  - Read-only proof gate: every new scan call is a Describe/Get/List; `ModifyVolume` appears only in the fix path
-    (a test enforces it)
-  - IAM: `aws-readonly-role` gains the NAT, load balancer, S3 lifecycle, multipart and bucket-list reads;
-    `aws-remediation-role` gains `allow_modify_volume`
+## [1.0.0] - UNRELEASED
+
+**AWS complete.** One AWS account or a whole Organization, in about 15 minutes ([quickstart](docs/QUICKSTART.md)): real billed
+costs next to list-price estimates (opt-in Cost Explorer), multi-account scans through AWS Organizations, the top AWS cost
+drivers (idle NAT gateways and load balancers, gp2 to gp3, log retention, S3 lifecycle), a proof file a security reviewer can
+verify, typed output schemas for every MCP tool, and a scale test with budgets in CI. This release rolls up the previously
+unpublished v0.10 to v0.14. Nothing was renamed or removed; see the upgrade notes in
+[docs/RELEASE-NOTES-1.0.md](docs/RELEASE-NOTES-1.0.md).
+
+### Added
+
+- **Real costs from AWS Cost Explorer (opt-in).** New `cloud_costs` MCP tool and `infralens costs [--days N]
+  [--refresh] [--json]` show billed cost per service for the last 30 days, with source, as-of time and a stale
+  flag. Off unless `INFRALENS_COST_EXPLORER=1` or policy `costs.cost_explorer: true`. Results are cached in the
+  store and fetched at most once per 24 hours per account (each Cost Explorer API request costs about $0.01);
+  MCP tools never force a refresh
+  - Findings gain `cost_basis` ("list-price estimate" or "billed") and `billed_monthly_usd` when resource-level
+    billed data exists; existing fields are unchanged. `find_cost_savings` and `savings_report` show which basis
+    each number uses
+  - Resource-level data not enabled in the account is a note, not an error: service-level costs are used
+  - The mock provider ships labelled mock billed costs; the read-only proof gate records and accepts `ce:Get*`
+  - IAM: `allow_cost_explorer` in the aws-readonly-role module
 
 - **Multiple AWS accounts (AWS Organizations).** `INFRALENS_AWS_ACCOUNTS=organization` (or a comma list of
   12-digit ids) scans every account by assuming a read-only role in each one (`INFRALENS_AWS_ROLE_NAME`, default
@@ -69,17 +45,71 @@
   - The mock provider reports two accounts so demos and tests show the account fields
   - IAM and example: `allow_organization_read` and `examples/organization` in the aws-readonly-role module
 
-- **Real costs from AWS Cost Explorer (opt-in).** New `cloud_costs` MCP tool and `infralens costs [--days N]
-  [--refresh] [--json]` show billed cost per service for the last 30 days, with source, as-of time and a stale
-  flag. Off unless `INFRALENS_COST_EXPLORER=1` or policy `costs.cost_explorer: true`. Results are cached in the
-  store and fetched at most once per 24 hours per account (each Cost Explorer API request costs about $0.01);
-  MCP tools never force a refresh
-  - Findings gain `cost_basis` ("list-price estimate" or "billed") and `billed_monthly_usd` when resource-level
-    billed data exists; existing fields are unchanged. `find_cost_savings` and `savings_report` show which basis
-    each number uses
-  - Resource-level data not enabled in the account is a note, not an error: service-level costs are used
-  - The mock provider ships labelled mock billed costs; the read-only proof gate records and accepts `ce:Get*`
-  - IAM: `allow_cost_explorer` in the aws-readonly-role module
+- **Top AWS cost drivers (v0.12).** Six new cost savings checks in `find_cost_savings` and `scan`, with list-price
+  estimates and evidence: `idle_nat_gateway` (about no bytes over the lookback), `idle_load_balancer` (ALB with about
+  no requests, NLB with about no new flows, or no healthy targets in any target group), `gp2_to_gp3`,
+  `log_group_no_retention` (biggest stored bytes first), `s3_no_lifecycle` and `s3_incomplete_multipart` (uploads older
+  than 7 days)
+  - S3 is scanned once per account (buckets are checked in their own region); an unreadable bucket is skipped and
+    reported. Multi-account scans and agent account rules apply to the new checks like any other
+  - A check that fails (AccessDenied, throttling) is recorded in the scan's errors and the other checks still run.
+    In multi-account scans a failure inside an account is reported as `<account>: <check> (<region>): <reason>`, and
+    that account's stored findings are not marked resolved for that run
+  - **Approved fix: gp2 to gp3** through the existing propose, approve, execute flow and audit log: `ModifyVolume`
+    (online, non-destructive). Re-checks the volume is still gp2, refuses `infralens-protect=true`, keeps the IOPS a
+    large gp2 volume earned, and only runs in the account of the remediation role
+  - Read-only proof gate: every new scan call is a Describe/Get/List; `ModifyVolume` appears only in the fix path
+    (a test enforces it)
+  - IAM: `aws-readonly-role` gains the NAT, load balancer, S3 lifecycle, multipart and bucket-list reads;
+    `aws-remediation-role` gains `allow_modify_volume`
+
+- **Proof file for your security reviewer (v0.13).** `infralens prove [--out DIR] [--hours N] [--no-scan]
+  [--no-cloudtrail] [--json]` runs a full scan (current policy, multi-account included) with a recorder on every AWS
+  session, assumed-role sessions too, and writes `proof.json`, a self-contained `proof.html` and a
+  sha256sum-compatible `MANIFEST.sha256`. It lists every API call (account, service, operation, region, count), the
+  CloudTrail check, the audit-log chain verification, the per-agent policies in force and who infralens runs as
+  (secrets are never included; the external ID shows only as set or unset). Verdict `PASS` (exit 0) or `FAIL`
+  (exit 1): any non-read call in the scan, a CloudTrail write by a read-only identity, or a broken audit chain fails
+  it; CloudTrail being unavailable is recorded as a caveat, not a crash
+  - `infralens prove --verify DIR` recomputes the hashes and re-derives the verdict from the data; any changed or
+    missing file, or a verdict that does not follow from the data, exits 1
+  - `prove-readonly` is unchanged
+
+- **Output schemas for every tool and a scale test (v0.14).** All 17 MCP tools now return a typed model
+  (`src/infralens/schemas.py`), so the server advertises an `outputSchema` for each and every call returns
+  `structuredContent` next to the same JSON as text. Nothing was renamed or dropped: fields are the ones agents already
+  got, all optional at the top level because a tool can answer `{"error": "..."}` instead, and unknown keys pass
+  through. Each model has a docstring, field descriptions and an example; [docs/TOOLS.md](docs/TOOLS.md) is generated
+  from them (`python scripts/gen_tools_doc.py`, and a test fails when it is stale)
+  - e2e tests call every tool over stdio and validate each response against its advertised `outputSchema`
+    (`jsonschema` joins the `dev` extras); the HTTP test checks the schemas and a few calls too
+  - Scale test (`pytest -m scale`, its own CI job): a simulated Organization of 10 accounts x 3 regions and about
+    3,800 resources, with budgets for scan time, AWS API calls and peak memory, and a check that API calls do not
+    grow with the number of resources. The normal `pytest` run skips it
+
+### Changed
+
+- Every AWS client retries throttling (botocore adaptive mode, up to 10 attempts)
+- Findings gain `cost_basis` ("list-price estimate" or "billed") and `billed_monthly_usd` when billed data exists; existing
+  fields are unchanged. `find_cost_savings` and `savings_report` show which basis each number uses
+- Findings and changes carry `account_name` next to `account`; finding ids are unchanged
+- `scan` ownership gaps are now filtered by per-agent rules too (`accounts`, `deny_accounts`, `deny_envs`, ...)
+- Read-only proof gate accepts `sts:AssumeRole`, `sts:GetCallerIdentity`, `organizations:List*/Describe*` and `ce:Get*` as
+  non-mutating; every other write still fails. `prove-readonly` also checks `role/infralens-readonly`
+- Scans make far fewer AWS API calls: CloudWatch metrics are batched (`GetMetricData`), stopped instances' disks are
+  described in one call, and RDS instances are paged
+- IAM (modules repo): the new `aws-readonly-role` release adds NAT, load balancer, S3 lifecycle and multipart reads and
+  `cloudwatch:GetMetricData`, plus the optional `allow_cost_explorer` and `allow_organization_read`;
+  `aws-remediation-role` adds `allow_modify_volume`. Apply them before upgrading (see the release notes)
+
+### Fixed
+
+- Found by the scale test: CloudWatch was read with one `GetMetricStatistics` call per instance, database, NAT gateway and
+  load balancer, so API calls grew with the number of resources. Now batched into `GetMetricData` calls (500 queries each).
+  A read-only role without `cloudwatch:GetMetricData` still works: on AccessDenied infralens falls back to the old
+  per-resource calls; add the action to the role to get the batching
+- Found by the scale test: every member account's session kept its own copy of the AWS service models, so memory grew by
+  about 30 MB per account (10 accounts: 303 MB at peak). Member sessions now share one loader (43 MB)
 
 ## 0.9.0 (2026-12-08)
 
